@@ -65,8 +65,54 @@ func TestParseAgyUsageJSON(t *testing.T) {
 	if !ok || len(groups) != 1 {
 		t.Fatalf("ParseAgyUsageJSON failed: ok=%v len=%d", ok, len(groups))
 	}
-	if len(groups[0].Buckets) != 2 || groups[0].Buckets[0].RemainingFraction != 0.72 {
+	if len(groups[0].Buckets) != 2 || groups[0].Buckets[0].remainingPct() != 72 {
 		t.Fatalf("unexpected buckets: %+v", groups[0].Buckets)
+	}
+}
+
+func TestAntigravityAutoModeNeverFakesData(t *testing.T) {
+	if FindAgyExecutable() != "" {
+		t.Skip("agy CLI installed on this machine; skip disconnected-state test")
+	}
+	InvalidateAgyCache()
+	m := ModelConfig{ID: "antigravity-main", Platform: "Gemini Antigravity", SourceMode: SourceModeAuto, ManualWeeklyPct: 47, ManualFiveHourPct: 10}
+	snap := FetchModelQuota(m, time.Now())
+	if snap.Synced || snap.ActiveSource != "unconnected" {
+		t.Fatalf("expected unconnected snapshot without agy CLI, got %+v", snap)
+	}
+}
+
+func TestAgyBucketRemainingAndResetMatchesUI(t *testing.T) {
+	// 模拟 Antigravity 界面：Weekly 41% / 5d 23h，5 Hours 6% / 2h 50m
+	now := time.Date(2026, 12, 14, 9, 19, 0, 0, time.UTC)
+	wReset := now.Add(5*24*time.Hour + 23*time.Hour + 30*time.Second).Format(time.RFC3339)
+	fReset := now.Add(2*time.Hour + 50*time.Minute + 30*time.Second).Format(time.RFC3339)
+	raw := []byte(`{"command":{"data":{"groups":[{"id":"gemini","displayName":"Gemini Models","buckets":[
+		{"id":"weekly","remainingFraction":0.41,"resetTime":"` + wReset + `"},
+		{"id":"five_hour","remainingFraction":0.06,"resetTime":"` + fReset + `"}]}]}}}`)
+	groups, ok := ParseAgyUsageJSON(raw)
+	if !ok {
+		t.Fatalf("parse failed")
+	}
+	g := selectAgyGroupForModel(groups, "antigravity-main")
+	var wPct, fPct float64
+	var wRem, fRem time.Duration
+	for _, b := range g.Buckets {
+		rt, _ := time.Parse(time.RFC3339, b.resetTimeStr())
+		if b.isFiveHour() {
+			fPct, fRem = b.remainingPct(), rt.Sub(now)
+		} else if b.isWeekly() {
+			wPct, wRem = b.remainingPct(), rt.Sub(now)
+		}
+	}
+	if wPct != 41 || fPct != 6 {
+		t.Fatalf("pct mismatch: weekly=%v five=%v", wPct, fPct)
+	}
+	if got := FormatRefreshSentence(LangEnUS, wRem); got != "it will fully refresh in 5 days, 23 hours." {
+		t.Fatalf("weekly sentence mismatch: %q", got)
+	}
+	if got := FormatRefreshSentence(LangEnUS, fRem); got != "it will fully refresh in 2 hours, 50 minutes." {
+		t.Fatalf("5h sentence mismatch: %q", got)
 	}
 }
 

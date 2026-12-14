@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 )
@@ -952,7 +951,8 @@ func FormatRefreshCompact(lang string, rem time.Duration) string {
 	if rem <= 0 {
 		return "0m"
 	}
-	totalMins := int(math.Ceil(rem.Minutes()))
+	// Use floor to whole minutes (matching Antigravity's JS UI Math.floor calculation)
+	totalMins := int(rem.Minutes())
 	days := totalMins / (60 * 24)
 	hours := (totalMins % (60 * 24)) / 60
 	mins := totalMins % 60
@@ -981,6 +981,54 @@ func FormatBucketRefreshSentence(lang string, hasReset bool, rem time.Duration) 
 		}
 	}
 	return FormatRefreshSentence(lang, rem)
+}
+
+// NotConnectedText 未连接真实数据源时的简短状态
+func NotConnectedText(lang string) string {
+	switch NormalizeLang(lang) {
+	case LangZhCN:
+		return "未连接数据源"
+	case LangZhTW:
+		return "未連接資料來源"
+	case LangJaJP:
+		return "データ未接続"
+	case LangKoKR:
+		return "데이터 미연결"
+	default:
+		return "Not connected"
+	}
+}
+
+// NotConnectedHint 未连接时的操作指引
+func NotConnectedHint(lang string) string {
+	switch NormalizeLang(lang) {
+	case LangZhCN:
+		return "请在 设置 → 数据源与校准 中安装并登录官方 Antigravity CLI (agy)，或切换为手动校准。"
+	case LangZhTW:
+		return "請於 設定 → 資料來源與校準 安裝並登入官方 Antigravity CLI (agy)，或切換為手動校準。"
+	case LangJaJP:
+		return "設定 → データ取得・補正 で公式 Antigravity CLI (agy) をインストール・ログインするか、手動補正に切り替えてください。"
+	case LangKoKR:
+		return "설정 → 데이터 및 보정에서 공식 Antigravity CLI (agy)를 설치·로그인하거나 수동 보정으로 전환하세요."
+	default:
+		return "Install & sign in to the official Antigravity CLI (agy) in Settings → Data & Interval, or switch to manual calibration."
+	}
+}
+
+// InstallAgyButtonText 一键安装官方 CLI 按钮文本
+func InstallAgyButtonText(lang string) string {
+	switch NormalizeLang(lang) {
+	case LangZhCN:
+		return "安装 / 登录官方 Antigravity CLI"
+	case LangZhTW:
+		return "安裝 / 登入官方 Antigravity CLI"
+	case LangJaJP:
+		return "公式 Antigravity CLI をインストール / ログイン"
+	case LangKoKR:
+		return "공식 Antigravity CLI 설치 / 로그인"
+	default:
+		return "Install / Sign in Antigravity CLI"
+	}
 }
 
 func FormatBucketRefreshCompact(lang string, hasReset bool, rem time.Duration) string {

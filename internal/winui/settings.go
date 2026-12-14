@@ -289,6 +289,16 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		procShowWindow.Call(hwnd, SW_HIDE)
 		return 0
 
+	case WM_SETCURSOR:
+		// 非客户区边框（拉伸箭头）交给系统默认处理，客户区悬停按钮时显示手型光标
+		if (lParam&0xFFFF) == 1 && sw.hoverID != "" {
+			hand, _, _ := procLoadCursorW.Call(0, IDC_HAND)
+			procSetCursor.Call(hand)
+			return 1
+		}
+		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return r
+
 	case WM_MOUSEMOVE:
 		mx := float32(int16(lParam & 0xFFFF))
 		my := float32(int16((lParam >> 16) & 0xFFFF))
@@ -1153,12 +1163,24 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 			cv.DrawText("✓ Antigravity CLI (agy usage --json): "+agyExe, RectF{X: cx + 10*scale, Y: cy, Width: cw - 20*scale, Height: 32 * scale}, 11*scale, false, pal.Accent, 0, 1, true)
 		} else {
 			cv.FillRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, pal.BgCard)
-			cv.StrokeRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, 1, pal.Border)
-			note := "ℹ Official 'agy' CLI not found in %LOCALAPPDATA%\\agy\\bin — using calibrated timer below (or install agy CLI for live sync)."
+			cv.StrokeRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, 1, pal.WarnAmber)
+			note := "⚠ Official 'agy' CLI not found — taskbar shows '--' until it is installed & signed in (or switch to manual calibration)."
 			if cfg.Language == core.LangZhCN {
-				note = "ℹ 未检测到官方 agy CLI (%LOCALAPPDATA%\\agy\\bin\\agy.exe)，当前使用下方校准时间；安装 agy CLI 后可自动同步真实刷新时间。"
+				note = "⚠ 未检测到官方 agy CLI：安装并登录后即可与 Antigravity 软件内的额度和刷新时间完全一致（未连接时任务栏显示 --）。"
 			}
-			cv.DrawText(note, RectF{X: cx + 10*scale, Y: cy, Width: cw - 20*scale, Height: 32 * scale}, 10.8*scale, false, pal.TextMuted, 0, 1, true)
+			btnLbl := core.InstallAgyButtonText(cfg.Language)
+			bw := cv.MeasureTextWidth(btnLbl, 11.5*scale, true) + 22*scale
+			cv.DrawText(note, RectF{X: cx + 10*scale, Y: cy, Width: cw - bw - 30*scale, Height: 32 * scale}, 10.8*scale, false, pal.TextMuted, 0, 1, true)
+			br := RectF{X: cx + cw - bw - 6*scale, Y: cy + 3*scale, Width: bw, Height: 26 * scale}
+			bbg := pal.Accent
+			if sw.hoverID == "btn_install_agy" {
+				bbg = pal.AccentHover
+			}
+			cv.FillRoundRect(br.X, br.Y, br.Width, br.Height, 6*scale, bbg)
+			cv.DrawText(btnLbl, br, 11.5*scale, true, RGB(255, 255, 255), 1, 1, true)
+			sw.zones = append(sw.zones, HitZone{ID: "btn_install_agy", Bounds: br, OnClick: func() {
+				LaunchOfficialAgyCLIInstaller()
+			}})
 		}
 		cy += 38 * scale
 	}

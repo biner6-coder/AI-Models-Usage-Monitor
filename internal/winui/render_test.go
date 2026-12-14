@@ -11,6 +11,16 @@ import (
 	"github.com/biner6-coder/AI-Models-Usage-Monitor/assets"
 )
 
+func TestResizableWindowStyle(t *testing.T) {
+	// 设置/历史窗口必须带 WS_THICKFRAME 才能用鼠标拉伸调整大小
+	if WS_OVERLAPPEDWINDOW&WS_THICKFRAME == 0 {
+		t.Fatalf("WS_OVERLAPPEDWINDOW missing WS_THICKFRAME: resizing would be impossible")
+	}
+	if WS_OVERLAPPEDWINDOW&WS_MAXIMIZEBOX == 0 {
+		t.Fatalf("WS_OVERLAPPEDWINDOW missing WS_MAXIMIZEBOX")
+	}
+}
+
 func TestGDIPlusRenderingAndIcons(t *testing.T) {
 	InitGDIPlus()
 	defer ShutdownGDIPlus()

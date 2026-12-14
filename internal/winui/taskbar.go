@@ -307,7 +307,11 @@ func (a *AppController) addOrUpdateTrayIcon(forceAdd bool) {
 	snaps := a.Service.ActiveSnapshots()
 	if len(snaps) > 0 {
 		s := snaps[0]
-		tip = fmt.Sprintf("%s | %s W:%.0f%% 5H:%.0f%%", txt.FlyoutTitle, s.ShortLabel, s.WeeklyPct, s.FiveHourPct)
+		if s.Synced {
+			tip = fmt.Sprintf("%s | %s W:%.0f%% 5H:%.0f%%", txt.FlyoutTitle, s.ShortLabel, s.WeeklyPct, s.FiveHourPct)
+		} else {
+			tip = fmt.Sprintf("%s | %s: %s", txt.FlyoutTitle, s.ShortLabel, core.NotConnectedText(cfg.Language))
+		}
 	}
 
 	var nid NOTIFYICONDATAW
@@ -572,6 +576,11 @@ func (a *AppController) renderAndDockTaskbar() {
 		fVal := fmt.Sprintf("%.0f%%", s.FiveHourPct)
 		wRemCompact := core.FormatBucketRefreshCompact(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
 		fRemCompact := core.FormatBucketRefreshCompact(cfg.Language, s.FiveHourHasReset, s.FiveHourRemaining)
+		if !s.Synced {
+			// 未连接真实数据源时绝不显示虚假数值
+			wVal, fVal = "--", "--"
+			wRemCompact, fRemCompact = "", ""
+		}
 
 		if cfg.ShowRefreshTime && cfg.ShowWeekly && cfg.ShowFiveHours {
 			if wRemCompact != "" {
@@ -813,6 +822,11 @@ func (a *AppController) showHoverTooltip() {
 	for idx, s := range snaps {
 		if idx > 0 {
 			lines = append(lines, "")
+		}
+		if !s.Synced {
+			lines = append(lines, fmt.Sprintf("%s (%s)  —  %s", s.DisplayName, s.ShortLabel, core.NotConnectedText(cfg.Language)))
+			lines = append(lines, core.NotConnectedHint(cfg.Language))
+			continue
 		}
 		lines = append(lines, fmt.Sprintf("%s (%s)  —  Weekly %.0f%%  |  5 Hours %.0f%%", s.DisplayName, s.ShortLabel, s.WeeklyPct, s.FiveHourPct))
 		lines = append(lines, "Weekly: "+core.FormatBucketRefreshSentence(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining))

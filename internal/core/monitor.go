@@ -49,7 +49,8 @@ func (ms *MonitorService) RefreshAll(forceHistory bool) {
 	for _, m := range cfg.Models {
 		snap := FetchModelQuota(m, now)
 		nextMap[m.ID] = snap
-		if m.Enabled || forceHistory {
+		// 未连接真实数据源的快照不写入历史统计，避免污染数据
+		if snap.Synced && (m.Enabled || forceHistory) {
 			ms.History.RecordSnapshot(snap, forceHistory)
 		}
 	}

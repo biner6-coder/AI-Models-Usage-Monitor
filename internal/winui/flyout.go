@@ -294,6 +294,27 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 				titleLabel = fmt.Sprintf("%s (%s)", s.DisplayName, s.ShortLabel)
 			}
 			cv.DrawText(titleLabel, RectF{X: pad + 12*scale, Y: curY + 8*scale, Width: cardW * 0.68, Height: 20 * scale}, 13*scale, true, pal.TextPrimary, 0, 1, true)
+			if !s.Synced {
+				// 未连接：显示状态与一键安装官方 CLI 按钮，不显示虚假进度
+				cv.DrawText(core.NotConnectedText(cfg.Language), RectF{X: pad + cardW*0.5, Y: curY + 8*scale, Width: cardW*0.5 - 12*scale, Height: 20 * scale}, 10.5*scale, false, pal.WarnAmber, 2, 1, true)
+				cv.DrawText(core.NotConnectedHint(cfg.Language), RectF{X: pad + 12*scale, Y: curY + 32*scale, Width: cardW - 24*scale, Height: 38 * scale}, 11*scale, false, pal.TextMuted, 0, 0, false)
+				btnLbl := core.InstallAgyButtonText(cfg.Language)
+				bw := cv.MeasureTextWidth(btnLbl, 11.5*scale, true) + 24*scale
+				br := RectF{X: pad + 12*scale, Y: curY + 76*scale, Width: bw, Height: 28 * scale}
+				bbg := pal.Accent
+				if fw.hoverID == "btn_install_agy" {
+					bbg = pal.AccentHover
+				}
+				cv.FillRoundRect(br.X, br.Y, br.Width, br.Height, 6*scale, bbg)
+				cv.DrawText(btnLbl, br, 11.5*scale, true, RGB(255, 255, 255), 1, 1, true)
+				fw.zones = append(fw.zones, HitZone{ID: "btn_install_agy", Bounds: br, OnClick: func() {
+					procShowWindow.Call(fw.Hwnd, SW_HIDE)
+					LaunchOfficialAgyCLIInstaller()
+				}})
+				curY += cardH + 10*scale
+				continue
+			}
+
 			srcBadge := txt.SourceManual
 			if s.ActiveSource == "agy-cli" || s.ActiveSource == "codex-log" {
 				srcBadge = txt.SourceAuto

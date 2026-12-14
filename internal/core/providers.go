@@ -17,21 +17,22 @@ import (
 )
 
 type QuotaSnapshot struct {
-	ModelID             string        `json:"model_id"`
-	Platform            string        `json:"platform"`
-	DisplayName         string        `json:"display_name"`
-	ShortLabel          string        `json:"short_label"`
-	WeeklyPct           float64       `json:"weekly_pct"`
-	FiveHourPct         float64       `json:"five_hour_pct"`
-	WeeklyRemaining     time.Duration `json:"-"`
-	FiveHourRemaining   time.Duration `json:"-"`
-	WeeklyHasReset      bool          `json:"weekly_has_reset"`
-	FiveHourHasReset    bool          `json:"five_hour_has_reset"`
-	WeeklyResetAt       time.Time     `json:"weekly_reset_at"`
-	FiveHourResetAt     time.Time     `json:"five_hour_reset_at"`
-	ActiveSource        string        `json:"active_source"` // "agy-cli", "codex-log", "custom", "calibrated"
-	DiagnosticNote      string        `json:"diagnostic_note"`
-	UpdatedAt           time.Time     `json:"updated_at"`
+	ModelID           string        `json:"model_id"`
+	Platform          string        `json:"platform"`
+	DisplayName       string        `json:"display_name"`
+	ShortLabel        string        `json:"short_label"`
+	Synced            bool          `json:"synced"`
+	WeeklyPct         float64       `json:"weekly_pct"`
+	FiveHourPct       float64       `json:"five_hour_pct"`
+	WeeklyRemaining   time.Duration `json:"-"`
+	FiveHourRemaining time.Duration `json:"-"`
+	WeeklyHasReset    bool          `json:"weekly_has_reset"`
+	FiveHourHasReset  bool          `json:"five_hour_has_reset"`
+	WeeklyResetAt     time.Time     `json:"weekly_reset_at"`
+	FiveHourResetAt   time.Time     `json:"five_hour_reset_at"`
+	ActiveSource      string        `json:"active_source"` // "agy-cli", "codex-log", "custom", "calibrated", "unconnected"
+	DiagnosticNote    string        `json:"diagnostic_note"`
+	UpdatedAt         time.Time     `json:"updated_at"`
 }
 
 type customQuotaJSON struct {
@@ -41,17 +42,84 @@ type customQuotaJSON struct {
 	FiveHourResetUnix int64   `json:"five_hour_reset_unix"`
 }
 
-// Official Antigravity CLI (`agy usage --json`) output structures
+// Official Antigravity CLI (`agy usage --json`) flexible schema supporting both snake_case and camelCase
 type agyBucket struct {
-	ID                string  `json:"id"`
-	RemainingFraction float64 `json:"remaining_fraction"`
-	ResetTime         string  `json:"reset_time"`
+	ID                     string   `json:"id"`
+	Name                   string   `json:"name"`
+	DisplayName            string   `json:"displayName"`
+	DisplayNameSnake       string   `json:"display_name"`
+	Label                  string   `json:"label"`
+	WindowSeconds          int64    `json:"window_seconds"`
+	WindowSecondsCamel     int64    `json:"windowSeconds"`
+	RemainingFraction      *float64 `json:"remaining_fraction"`
+	RemainingFractionCamel *float64 `json:"remainingFraction"`
+	RemainingPercent       *float64 `json:"remaining_percent"`
+	RemainingPercentCamel  *float64 `json:"remainingPercent"`
+	ResetTime              string   `json:"reset_time"`
+	ResetTimeCamel         string   `json:"resetTime"`
+}
+
+func (b agyBucket) bucketKey() string {
+	return strings.ToLower(strings.TrimSpace(b.ID + " " + b.Name + " " + b.DisplayName + " " + b.DisplayNameSnake + " " + b.Label))
+}
+
+func (b agyBucket) remainingPct() float64 {
+	switch {
+	case b.RemainingFraction != nil:
+		return clampPct(math.Round(*b.RemainingFraction * 100.0))
+	case b.RemainingFractionCamel != nil:
+		return clampPct(math.Round(*b.RemainingFractionCamel * 100.0))
+	case b.RemainingPercent != nil:
+		return clampPct(math.Round(*b.RemainingPercent))
+	case b.RemainingPercentCamel != nil:
+		return clampPct(math.Round(*b.RemainingPercentCamel))
+	default:
+		return 100
+	}
+}
+
+func (b agyBucket) resetTimeStr() string {
+	if b.ResetTime != "" {
+		return b.ResetTime
+	}
+	return b.ResetTimeCamel
+}
+
+func (b agyBucket) isFiveHour() bool {
+	ws := b.WindowSeconds
+	if ws == 0 {
+		ws = b.WindowSecondsCamel
+	}
+	if ws > 0 && ws <= 12*3600 {
+		return true
+	}
+	k := b.bucketKey()
+	return strings.Contains(k, "5") || strings.Contains(k, "five") || strings.Contains(k, "hour") || strings.Contains(k, "short")
+}
+
+func (b agyBucket) isWeekly() bool {
+	ws := b.WindowSeconds
+	if ws == 0 {
+		ws = b.WindowSecondsCamel
+	}
+	if ws >= 24*3600 {
+		return true
+	}
+	k := b.bucketKey()
+	return strings.Contains(k, "week") || strings.Contains(k, "7") || strings.Contains(k, "long")
 }
 
 type agyGroup struct {
-	ID          string      `json:"id"`
-	Description string      `json:"description"`
-	Buckets     []agyBucket `json:"buckets"`
+	ID               string      `json:"id"`
+	Name             string      `json:"name"`
+	DisplayName      string      `json:"displayName"`
+	DisplayNameSnake string      `json:"display_name"`
+	Description      string      `json:"description"`
+	Buckets          []agyBucket `json:"buckets"`
+}
+
+func (g agyGroup) groupKey() string {
+	return strings.ToLower(g.ID + " " + g.Name + " " + g.DisplayName + " " + g.DisplayNameSnake + " " + g.Description)
 }
 
 type agyUsageEnvelope struct {
@@ -69,10 +137,10 @@ type agyUsageEnvelope struct {
 }
 
 var (
-	agyCacheMu     sync.Mutex
-	agyCachedAt    time.Time
+	agyCacheMu      sync.Mutex
+	agyCachedAt     time.Time
 	agyCachedGroups []agyGroup
-	agyCachedErr   string
+	agyCachedErr    string
 )
 
 // FindAgyExecutable locates the official Google Antigravity CLI binary (`agy`).
@@ -119,7 +187,6 @@ func FindAgyExecutable() string {
 }
 
 func ParseAgyUsageJSON(raw []byte) ([]agyGroup, bool) {
-	// agy CLI might emit leading non-JSON lines in some environments; trim before first '{'
 	s := string(raw)
 	idx := strings.IndexByte(s, '{')
 	if idx < 0 {
@@ -143,7 +210,7 @@ func fetchAgyGroupsCached(now time.Time) ([]agyGroup, string, bool) {
 	agyCacheMu.Lock()
 	defer agyCacheMu.Unlock()
 
-	if !agyCachedAt.IsZero() && now.Sub(agyCachedAt) < 12*time.Second {
+	if !agyCachedAt.IsZero() && now.Sub(agyCachedAt) < 10*time.Second {
 		return agyCachedGroups, agyCachedErr, len(agyCachedGroups) > 0
 	}
 
@@ -155,14 +222,14 @@ func fetchAgyGroupsCached(now time.Time) ([]agyGroup, string, bool) {
 		return nil, agyCachedErr, false
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 
 	out, err := runHiddenCommand(ctx, exe, "usage", "--json")
 	if err != nil {
 		agyCachedAt = now
 		agyCachedGroups = nil
-		agyCachedErr = err.Error()
+		agyCachedErr = "agy-auth-or-exec-failed"
 		return nil, agyCachedErr, false
 	}
 
@@ -170,7 +237,7 @@ func fetchAgyGroupsCached(now time.Time) ([]agyGroup, string, bool) {
 	agyCachedAt = now
 	if !ok {
 		agyCachedGroups = nil
-		agyCachedErr = "invalid-agy-json"
+		agyCachedErr = "agy-json-unrecognized"
 		return nil, agyCachedErr, false
 	}
 	agyCachedGroups = groups
@@ -188,80 +255,105 @@ func FetchModelQuota(m ModelConfig, now time.Time) QuotaSnapshot {
 	weeklyReset := normalizeFutureReset(m.WeeklyResetUnix, 7*24*time.Hour, now)
 	fiveHrReset := normalizeFutureReset(m.FiveHourResetUnix, 5*time.Hour, now)
 
-	snap := QuotaSnapshot{
-		ModelID:           m.ID,
-		Platform:          m.Platform,
-		DisplayName:       m.DisplayName,
-		ShortLabel:        m.ShortLabel,
-		WeeklyPct:         clampPct(m.ManualWeeklyPct),
-		FiveHourPct:       clampPct(m.ManualFiveHourPct),
-		WeeklyResetAt:     weeklyReset,
-		FiveHourResetAt:   fiveHrReset,
-		WeeklyRemaining:   weeklyReset.Sub(now),
-		FiveHourRemaining: fiveHrReset.Sub(now),
-		WeeklyHasReset:    true,
-		FiveHourHasReset:  true,
-		ActiveSource:      "calibrated",
-		UpdatedAt:         now,
+	base := QuotaSnapshot{
+		ModelID:     m.ID,
+		Platform:    m.Platform,
+		DisplayName: m.DisplayName,
+		ShortLabel:  m.ShortLabel,
+		UpdatedAt:   now,
 	}
 
 	// 1. Custom JSON file source
 	if m.SourceMode == SourceModeCustom && strings.TrimSpace(m.CustomPath) != "" {
 		if cq, ok := readCustomQuotaFile(m.CustomPath); ok {
-			snap.WeeklyPct = clampPct(cq.WeeklyPct)
-			snap.FiveHourPct = clampPct(cq.FiveHourPct)
+			base.Synced = true
+			base.WeeklyPct = clampPct(cq.WeeklyPct)
+			base.FiveHourPct = clampPct(cq.FiveHourPct)
 			if cq.WeeklyResetUnix > now.Unix() {
-				snap.WeeklyResetAt = time.Unix(cq.WeeklyResetUnix, 0)
-				snap.WeeklyRemaining = snap.WeeklyResetAt.Sub(now)
+				base.WeeklyResetAt = time.Unix(cq.WeeklyResetUnix, 0)
+				base.WeeklyRemaining = base.WeeklyResetAt.Sub(now)
+				base.WeeklyHasReset = true
 			}
 			if cq.FiveHourResetUnix > now.Unix() {
-				snap.FiveHourResetAt = time.Unix(cq.FiveHourResetUnix, 0)
-				snap.FiveHourRemaining = snap.FiveHourResetAt.Sub(now)
+				base.FiveHourResetAt = time.Unix(cq.FiveHourResetUnix, 0)
+				base.FiveHourRemaining = base.FiveHourResetAt.Sub(now)
+				base.FiveHourHasReset = true
 			}
-			snap.ActiveSource = "custom"
-			return snap
+			base.ActiveSource = "custom"
+			return base
 		}
 	}
 
-	// 2. Auto discovery
+	// 2. Auto Discovery Mode
 	if m.SourceMode == SourceModeAuto {
+		if strings.Contains(strings.ToLower(m.Platform), "antigravity") {
+			if found, diag, ok := probeLocalAntigravityQuota(m.ID, m.CustomPath, now); ok {
+				base.Synced = true
+				base.WeeklyPct = clampPct(found.WeeklyPct)
+				base.FiveHourPct = clampPct(found.FiveHourPct)
+				base.WeeklyHasReset = found.WeeklyHasReset
+				base.FiveHourHasReset = found.FiveHourHasReset
+				base.WeeklyResetAt = found.WeeklyResetAt
+				base.FiveHourResetAt = found.FiveHourResetAt
+				base.WeeklyRemaining = found.WeeklyRemaining
+				base.FiveHourRemaining = found.FiveHourRemaining
+				base.ActiveSource = found.ActiveSource
+				return base
+			} else {
+				// NEVER display misleading stale/placeholder numbers when Auto mode is disconnected!
+				base.Synced = false
+				base.ActiveSource = "unconnected"
+				base.DiagnosticNote = diag
+				return base
+			}
+		}
+
 		if strings.Contains(strings.ToLower(m.Platform), "codex") {
 			if found, ok := probeLocalCodexLogs(m.CustomPath, now); ok {
-				snap.WeeklyPct = clampPct(found.WeeklyPct)
-				snap.FiveHourPct = clampPct(found.FiveHourPct)
+				base.Synced = true
+				base.WeeklyPct = clampPct(found.WeeklyPct)
+				base.FiveHourPct = clampPct(found.FiveHourPct)
 				if !found.WeeklyResetAt.IsZero() && found.WeeklyResetAt.After(now) {
-					snap.WeeklyResetAt = found.WeeklyResetAt
-					snap.WeeklyRemaining = found.WeeklyResetAt.Sub(now)
-					snap.WeeklyHasReset = true
+					base.WeeklyResetAt = found.WeeklyResetAt
+					base.WeeklyRemaining = found.WeeklyResetAt.Sub(now)
+					base.WeeklyHasReset = true
 				}
 				if !found.FiveHourResetAt.IsZero() && found.FiveHourResetAt.After(now) {
-					snap.FiveHourResetAt = found.FiveHourResetAt
-					snap.FiveHourRemaining = found.FiveHourResetAt.Sub(now)
-					snap.FiveHourHasReset = true
+					base.FiveHourResetAt = found.FiveHourResetAt
+					base.FiveHourRemaining = found.FiveHourResetAt.Sub(now)
+					base.FiveHourHasReset = true
 				}
-				snap.ActiveSource = "codex-log"
-				return snap
+				base.ActiveSource = "codex-log"
+				return base
 			}
-			snap.DiagnosticNote = "codex-log-not-found"
-		} else if strings.Contains(strings.ToLower(m.Platform), "antigravity") {
-			if found, diag, ok := probeLocalAntigravityQuota(m.ID, m.CustomPath, now); ok {
-				snap.WeeklyPct = clampPct(found.WeeklyPct)
-				snap.FiveHourPct = clampPct(found.FiveHourPct)
-				snap.WeeklyHasReset = found.WeeklyHasReset
-				snap.FiveHourHasReset = found.FiveHourHasReset
-				snap.WeeklyResetAt = found.WeeklyResetAt
-				snap.FiveHourResetAt = found.FiveHourResetAt
-				snap.WeeklyRemaining = found.WeeklyRemaining
-				snap.FiveHourRemaining = found.FiveHourRemaining
-				snap.ActiveSource = found.ActiveSource
-				return snap
-			} else {
-				snap.DiagnosticNote = diag
-			}
+			// If no local ~/.codex logs exist yet, fall back cleanly or mark calibrated for Codex
+			base.Synced = true
+			base.WeeklyPct = clampPct(m.ManualWeeklyPct)
+			base.FiveHourPct = clampPct(m.ManualFiveHourPct)
+			base.WeeklyResetAt = weeklyReset
+			base.FiveHourResetAt = fiveHrReset
+			base.WeeklyRemaining = weeklyReset.Sub(now)
+			base.FiveHourRemaining = fiveHrReset.Sub(now)
+			base.WeeklyHasReset = true
+			base.FiveHourHasReset = true
+			base.ActiveSource = "calibrated"
+			base.DiagnosticNote = "codex-log-not-found"
+			return base
 		}
 	}
 
-	return snap
+	// 3. Explicit Manual Calibration Mode
+	base.Synced = true
+	base.WeeklyPct = clampPct(m.ManualWeeklyPct)
+	base.FiveHourPct = clampPct(m.ManualFiveHourPct)
+	base.WeeklyResetAt = weeklyReset
+	base.FiveHourResetAt = fiveHrReset
+	base.WeeklyRemaining = weeklyReset.Sub(now)
+	base.FiveHourRemaining = fiveHrReset.Sub(now)
+	base.WeeklyHasReset = true
+	base.FiveHourHasReset = true
+	base.ActiveSource = "calibrated"
+	return base
 }
 
 func normalizeFutureReset(resetUnix int64, period time.Duration, now time.Time) time.Time {
@@ -376,8 +468,8 @@ func probeLocalCodexLogs(customDir string, now time.Time) (QuotaSnapshot, bool) 
 				rl := cl.Payload.RateLimits
 				s := QuotaSnapshot{}
 				if rl.Primary != nil {
-					// Match remaining quota percentage convention (or used percentage) consistently
-					s.FiveHourPct = rl.Primary.UsedPercent
+					// Convert used_percent to Remaining % to match Antigravity "Limit Remaining" convention
+					s.FiveHourPct = clampPct(100.0 - rl.Primary.UsedPercent)
 					if rl.Primary.ResetsAt > 0 {
 						s.FiveHourResetAt = time.Unix(rl.Primary.ResetsAt, 0)
 					} else if rl.Primary.ResetsInSeconds > 0 {
@@ -385,7 +477,7 @@ func probeLocalCodexLogs(customDir string, now time.Time) (QuotaSnapshot, bool) 
 					}
 				}
 				if rl.Secondary != nil {
-					s.WeeklyPct = rl.Secondary.UsedPercent
+					s.WeeklyPct = clampPct(100.0 - rl.Secondary.UsedPercent)
 					if rl.Secondary.ResetsAt > 0 {
 						s.WeeklyResetAt = time.Unix(rl.Secondary.ResetsAt, 0)
 					} else if rl.Secondary.ResetsInSeconds > 0 {
@@ -404,14 +496,13 @@ func probeLocalCodexLogs(customDir string, now time.Time) (QuotaSnapshot, bool) 
 	return QuotaSnapshot{}, false
 }
 
-// probeLocalAntigravityQuota queries the official Google Antigravity CLI (`agy usage --json`),
-// or falls back to custom/bridge JSON if configured.
 func probeLocalAntigravityQuota(modelID, customPath string, now time.Time) (QuotaSnapshot, string, bool) {
 	if strings.TrimSpace(customPath) != "" {
 		if cq, ok := readCustomQuotaFile(customPath); ok {
 			wReset := time.Unix(cq.WeeklyResetUnix, 0)
 			fReset := time.Unix(cq.FiveHourResetUnix, 0)
 			return QuotaSnapshot{
+				Synced:            true,
 				WeeklyPct:         cq.WeeklyPct,
 				FiveHourPct:       cq.FiveHourPct,
 				WeeklyResetAt:     wReset,
@@ -425,28 +516,27 @@ func probeLocalAntigravityQuota(modelID, customPath string, now time.Time) (Quot
 		}
 	}
 
-	// 1. Official Antigravity CLI (`agy usage --json`)
+	// 1. Official Google Antigravity CLI (`agy usage --json`)
 	groups, diagErr, ok := fetchAgyGroupsCached(now)
 	if ok && len(groups) > 0 {
 		chosen := selectAgyGroupForModel(groups, modelID)
 		var out QuotaSnapshot
+		out.Synced = true
 		out.ActiveSource = "agy-cli"
 		out.WeeklyPct = 100
 		out.FiveHourPct = 100
 
 		for _, b := range chosen.Buckets {
-			bid := strings.ToLower(b.ID)
-			// Antigravity UI displays remaining allowance percentage (remaining_fraction * 100)
-			pct := clampPct(b.RemainingFraction * 100.0)
+			pct := b.remainingPct()
 			var rst time.Time
 			hasRst := false
-			if b.ResetTime != "" {
-				if parsed, err := time.Parse(time.RFC3339Nano, b.ResetTime); err == nil {
+			if rtStr := b.resetTimeStr(); rtStr != "" {
+				if parsed, err := time.Parse(time.RFC3339Nano, rtStr); err == nil {
 					if parsed.Year() > 1971 && parsed.After(now) {
 						rst = parsed
 						hasRst = true
 					}
-				} else if parsed2, err2 := time.Parse(time.RFC3339, b.ResetTime); err2 == nil {
+				} else if parsed2, err2 := time.Parse(time.RFC3339, rtStr); err2 == nil {
 					if parsed2.Year() > 1971 && parsed2.After(now) {
 						rst = parsed2
 						hasRst = true
@@ -454,14 +544,14 @@ func probeLocalAntigravityQuota(modelID, customPath string, now time.Time) (Quot
 				}
 			}
 
-			if strings.Contains(bid, "5") || strings.Contains(bid, "hour") || strings.Contains(bid, "short") {
+			if b.isFiveHour() {
 				out.FiveHourPct = pct
 				out.FiveHourHasReset = hasRst
 				if hasRst {
 					out.FiveHourResetAt = rst
 					out.FiveHourRemaining = rst.Sub(now)
 				}
-			} else if strings.Contains(bid, "week") || strings.Contains(bid, "7") || strings.Contains(bid, "long") {
+			} else if b.isWeekly() {
 				out.WeeklyPct = pct
 				out.WeeklyHasReset = hasRst
 				if hasRst {
@@ -479,6 +569,7 @@ func probeLocalAntigravityQuota(modelID, customPath string, now time.Time) (Quot
 		wReset := time.Unix(cq.WeeklyResetUnix, 0)
 		fReset := time.Unix(cq.FiveHourResetUnix, 0)
 		return QuotaSnapshot{
+			Synced:            true,
 			WeeklyPct:         cq.WeeklyPct,
 			FiveHourPct:       cq.FiveHourPct,
 			WeeklyResetAt:     wReset,
@@ -497,14 +588,18 @@ func probeLocalAntigravityQuota(modelID, customPath string, now time.Time) (Quot
 func selectAgyGroupForModel(groups []agyGroup, modelID string) agyGroup {
 	mid := strings.ToLower(modelID)
 	for _, g := range groups {
-		gid := strings.ToLower(g.ID + " " + g.Description)
-		if strings.Contains(mid, "flash") && strings.Contains(gid, "flash") {
+		gk := g.groupKey()
+		if (strings.Contains(mid, "claude") || strings.Contains(mid, "gpt")) &&
+			(strings.Contains(gk, "claude") || strings.Contains(gk, "gpt")) {
 			return g
 		}
-		if strings.Contains(mid, "pro") && strings.Contains(gid, "pro") {
+		if strings.Contains(mid, "flash") && strings.Contains(gk, "flash") {
 			return g
 		}
-		if strings.Contains(gid, "gemini") {
+		if strings.Contains(mid, "pro") && strings.Contains(gk, "pro") {
+			return g
+		}
+		if strings.Contains(gk, "gemini") && !strings.Contains(mid, "claude") {
 			return g
 		}
 	}

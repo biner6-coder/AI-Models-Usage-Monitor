@@ -117,12 +117,13 @@ const (
 	WS_VISIBLE          = 0x10000000
 	WS_CAPTION          = 0x00C00000
 	WS_SYSMENU          = 0x00080000
+	WS_MAXIMIZEBOX      = 0x00010000
 	WS_MINIMIZEBOX      = 0x00020000
 	WS_THICKFRAME       = 0x00040000
 	WS_CLIPCHILDREN     = 0x02000000
 	WS_BORDER           = 0x00800000
 	ES_AUTOHSCROLL      = 0x0080
-	WS_OVERLAPPEDWINDOW = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+	WS_OVERLAPPEDWINDOW = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
 
 	WS_EX_TOPMOST    = 0x00000008
 	WS_EX_TOOLWINDOW = 0x00000080
@@ -323,6 +324,20 @@ func OpenBrowserURL(url string) {
 		uintptr(unsafe.Pointer(u16("open"))),
 		uintptr(unsafe.Pointer(u16(url))),
 		0,
+		0,
+		SW_SHOWNORMAL,
+	)
+}
+
+// LaunchOfficialAgyCLIInstaller opens an interactive PowerShell terminal running Google's official
+// Antigravity CLI installer (https://antigravity.google/cli/install.ps1) and `agy` sign-in/usage check.
+func LaunchOfficialAgyCLIInstaller() {
+	psArgs := `-NoExit -ExecutionPolicy Bypass -Command "Write-Host '=== Official Google Antigravity CLI (agy) Setup ===' -ForegroundColor Cyan; if (-not (Test-Path \"$env:LOCALAPPDATA\agy\bin\agy.exe\")) { irm https://antigravity.google/cli/install.ps1 | iex }; $agy = \"$env:LOCALAPPDATA\agy\bin\agy.exe\"; if (Test-Path $agy) { Write-Host 'Running agy usage check (sign in if prompted)...' -ForegroundColor Green; & $agy usage } else { agy usage }"`
+	procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16("open"))),
+		uintptr(unsafe.Pointer(u16("powershell.exe"))),
+		uintptr(unsafe.Pointer(u16(psArgs))),
 		0,
 		SW_SHOWNORMAL,
 	)

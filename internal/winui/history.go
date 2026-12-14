@@ -66,7 +66,7 @@ func (hw *HistoryWindow) ensureCreated() {
 		0,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(u16(txt.HistoryTitle))),
-		WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,
+		WS_OVERLAPPEDWINDOW,
 		180, 120, uintptr(winW), uintptr(winH),
 		0, 0, hw.App.HInstance, 0,
 	)
@@ -113,6 +113,17 @@ func historyWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case WM_ERASEBKGND:
 		return 1
+
+	case WM_GETMINMAXINFO:
+		scale := float32(GetWindowDPI(hwnd)) / 96.0
+		mmi := (*MINMAXINFO)(unsafe.Pointer(lParam))
+		mmi.PtMinTrackSize.X = int32(720 * scale)
+		mmi.PtMinTrackSize.Y = int32(480 * scale)
+		return 0
+
+	case WM_SIZE:
+		procInvalidateRect.Call(hwnd, 0, 0)
+		return 0
 
 	case WM_CLOSE:
 		procShowWindow.Call(hwnd, SW_HIDE)
