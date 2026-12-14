@@ -1,0 +1,8 @@
+# Build artifacts & intermediate payloads
+/build/
+/dist/
+/cmd/installer/payload/*.gz
+/*.exe
+*.syso
+*.test
+*.out
