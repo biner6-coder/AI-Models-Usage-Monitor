@@ -163,7 +163,7 @@ func RegisterUninstallEntry(installDir, mainExe, uninsExe string, estimatedSizeK
 	}
 
 	setStr("DisplayName", "AI Models Usage Monitor")
-	setStr("DisplayVersion", "0.1")
+	setStr("DisplayVersion", "0.2")
 	setStr("Publisher", "biner6-coder")
 	setStr("DisplayIcon", mainExe+",0")
 	setStr("InstallLocation", installDir)

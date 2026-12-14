@@ -384,8 +384,8 @@ func (hw *HistoryWindow) paint(hdc uintptr) {
 		col   ARGB
 	}{
 		{txt.StatTotalDelta, fmt.Sprintf("%.1f%%", rep.TotalDelta), pal.Accent},
-		{txt.StatPeakFiveHour, fmt.Sprintf("%.0f%%", rep.PeakFiveHour), StatusColor(rep.PeakFiveHour, cfg.WarnThresholdPct, cfg.CritThresholdPct, pal)},
-		{txt.StatPeakWeekly, fmt.Sprintf("%.0f%%", rep.PeakWeekly), StatusColor(rep.PeakWeekly, cfg.WarnThresholdPct, cfg.CritThresholdPct, pal)},
+		{txt.StatPeakFiveHour, fmt.Sprintf("%.0f%%", rep.PeakFiveHour), pal.Accent},
+		{txt.StatPeakWeekly, fmt.Sprintf("%.0f%%", rep.PeakWeekly), pal.Accent},
 		{txt.StatActiveSlots, fmt.Sprintf("%d", rep.ActiveSlots), pal.TextPrimary},
 	}
 	kpiGap := 12 * scale
@@ -461,11 +461,6 @@ func (hw *HistoryWindow) paint(hdc uintptr) {
 			barID := fmt.Sprintf("bar_%d", i)
 			if bh > 0 {
 				barCol := pal.Accent
-				if b.PeakFiveHour >= float64(cfg.CritThresholdPct) {
-					barCol = pal.CritRed
-				} else if b.PeakFiveHour >= float64(cfg.WarnThresholdPct) {
-					barCol = pal.WarnAmber
-				}
 				if hw.hoverID == barID {
 					barCol = pal.AccentHover
 				}
@@ -527,7 +522,7 @@ func (hw *HistoryWindow) paint(hdc uintptr) {
 			}
 			cv.DrawText(row.TimeSlot, RectF{X: c1, Y: ry, Width: cw * 0.34, Height: rowH}, 11.5*scale, false, pal.TextPrimary, 0, 1, true)
 			cv.DrawText(row.ModelSummary, RectF{X: c2, Y: ry, Width: cw * 0.20, Height: rowH}, 11.5*scale, false, pal.TextMuted, 0, 1, true)
-			cv.DrawText(fmt.Sprintf("%.0f%%", row.PeakFiveHour), RectF{X: c3, Y: ry, Width: cw * 0.16, Height: rowH}, 11.5*scale, true, StatusColor(row.PeakFiveHour, cfg.WarnThresholdPct, cfg.CritThresholdPct, pal), 0, 1, true)
+			cv.DrawText(fmt.Sprintf("%.0f%%", row.PeakFiveHour), RectF{X: c3, Y: ry, Width: cw * 0.16, Height: rowH}, 11.5*scale, true, pal.Accent, 0, 1, true)
 			cv.DrawText(fmt.Sprintf("%.0f%%", row.PeakWeekly), RectF{X: c4, Y: ry, Width: cw * 0.12, Height: rowH}, 11.5*scale, false, pal.TextPrimary, 0, 1, true)
 			cv.DrawText(fmt.Sprintf("+%.1f%%", row.UsageDelta), RectF{X: pad + cw*0.86, Y: ry, Width: cw*0.14 - 14*scale, Height: rowH}, 11.5*scale, true, pal.Accent, 2, 1, true)
 			ry += rowH

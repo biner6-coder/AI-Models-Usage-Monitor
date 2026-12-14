@@ -13,10 +13,9 @@ import (
 func main() {
 	runtime.LockOSThread()
 
-	sysLang := winui.DetectWindowsLanguage()
 	for _, arg := range os.Args[1:] {
 		if arg == "--self-test" {
-			svc := core.NewMonitorService(sysLang)
+			svc := core.NewMonitorService(core.LangEnUS)
 			if len(svc.ActiveSnapshots()) == 0 {
 				os.Exit(1)
 			}
@@ -29,6 +28,7 @@ func main() {
 		return
 	}
 
-	svc := core.NewMonitorService(sysLang)
+	// Default language is English (en-US) unless overridden in saved config.json
+	svc := core.NewMonitorService(core.LangEnUS)
 	_ = winui.RunApp(svc)
 }

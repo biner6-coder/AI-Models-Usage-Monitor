@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
 
-const AppVersion = "0.1"
+const AppVersion = "0.2"
 const AppFolderName = "AIModelsUsageMonitor"
 
 const (
@@ -25,11 +26,37 @@ const (
 	ThemeModeDark   = "dark"
 )
 
+type TaskbarPresetDef struct {
+	ID         string
+	FontFamily string
+	FontSizePt float64
+	ModelGap   int
+}
+
+var TaskbarPresets = []TaskbarPresetDef{
+	{ID: "default", FontFamily: "Segoe UI", FontSizePt: 10.5, ModelGap: 16},
+	{ID: "large", FontFamily: "Segoe UI", FontSizePt: 11.5, ModelGap: 20},
+	{ID: "monospace", FontFamily: "Consolas", FontSizePt: 10.5, ModelGap: 16},
+	{ID: "developer", FontFamily: "Cascadia Mono", FontSizePt: 10.0, ModelGap: 16},
+	{ID: "compact", FontFamily: "Microsoft YaHei UI", FontSizePt: 9.5, ModelGap: 12},
+}
+
+var TaskbarFontFamilies = []string{
+	"Segoe UI",
+	"Microsoft YaHei UI",
+	"Consolas",
+	"Cascadia Mono",
+	"Calibri",
+	"Verdana",
+	"Tahoma",
+	"Arial",
+}
+
 type ModelConfig struct {
 	ID                string  `json:"id"`
 	Platform          string  `json:"platform"`
 	DisplayName       string  `json:"display_name"`
-	ShortLabel        string  `json:"short_label"`
+	ShortLabel        string  `json:"short_label"` // User-customizable taskbar display name
 	Enabled           bool    `json:"enabled"`
 	Order             int     `json:"order"`
 	SourceMode        string  `json:"source_mode"`
@@ -41,27 +68,25 @@ type ModelConfig struct {
 }
 
 type AppConfig struct {
-	Language              string        `json:"language"`
-	ThemeMode             string        `json:"theme_mode"`
-	ShowTaskbarOverlay    bool          `json:"show_taskbar_overlay"`
-	ShowWeekly            bool          `json:"show_weekly"`
-	ShowFiveHours         bool          `json:"show_five_hours"`
-	ShowRefreshTime       bool          `json:"show_refresh_time"`
-	ShowSingleModelLabel  bool          `json:"show_single_model_label"`
-	KeepEnglishLabels     bool          `json:"keep_english_labels"`
-	CoexistTrafficMonitor bool          `json:"coexist_traffic_monitor"`
-	TaskbarOffsetX        int           `json:"taskbar_offset_x"`
-	TrafficMonitorGap     int           `json:"traffic_monitor_gap"`
-	ModelColumnGap        int           `json:"model_column_gap"`
-	WarnThresholdPct      int           `json:"warn_threshold_pct"`
-	CritThresholdPct      int           `json:"crit_threshold_pct"`
-	RefreshIntervalSec    int           `json:"refresh_interval_sec"`
-	AutoStart             bool          `json:"auto_start"`
-	Models                []ModelConfig `json:"models"`
+	Language             string        `json:"language"`
+	ThemeMode            string        `json:"theme_mode"`
+	ShowTaskbarOverlay   bool          `json:"show_taskbar_overlay"`
+	ShowWeekly           bool          `json:"show_weekly"`
+	ShowFiveHours        bool          `json:"show_five_hours"`
+	ShowRefreshTime      bool          `json:"show_refresh_time"`
+	ShowSingleModelLabel bool          `json:"show_single_model_label"`
+	KeepEnglishLabels    bool          `json:"keep_english_labels"`
+	TaskbarPreset        string        `json:"taskbar_preset"`
+	TaskbarFontFamily    string        `json:"taskbar_font_family"`
+	TaskbarFontSizePt    float64       `json:"taskbar_font_size_pt"`
+	TaskbarOffsetX       int           `json:"taskbar_offset_x"`
+	AdjacentWidgetGap    int           `json:"adjacent_widget_gap"`
+	ModelColumnGap       int           `json:"model_column_gap"`
+	RefreshIntervalSec   int           `json:"refresh_interval_sec"`
+	AutoStart            bool          `json:"auto_start"`
+	Models               []ModelConfig `json:"models"`
 }
 
-// AppDataDir returns %LOCALAPPDATA%\AIModelsUsageMonitor on Windows
-// and ~/Library/Application Support/AIModelsUsageMonitor on macOS (Microsoft Store & Apple Sandbox compliant).
 func AppDataDir() string {
 	if runtime.GOOS == "windows" {
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
@@ -84,29 +109,50 @@ func ConfigFilePath() string {
 	return filepath.Join(AppDataDir(), "config.json")
 }
 
-func DefaultConfig(detectedLang string) AppConfig {
+func DefaultShortLabel(modelID string) string {
+	switch modelID {
+	case "codex-main":
+		return "Codex"
+	case "antigravity-main":
+		return "Antigravity"
+	case "codex-o4-mini":
+		return "Codex-o4"
+	case "antigravity-pro":
+		return "Antigravity-Pro"
+	case "antigravity-flash":
+		return "Antigravity-Flash"
+	default:
+		return "AI"
+	}
+}
+
+func DefaultConfig(preferredLang string) AppConfig {
 	now := time.Now()
 	defaultWeeklyReset := now.Add(6*24*time.Hour + 2*time.Hour).Unix()
 	defaultFiveHrReset := now.Add(2*time.Hour + 45*time.Minute).Unix()
 
-	lang := NormalizeLang(detectedLang)
+	lang := LangEnUS
+	if strings.TrimSpace(preferredLang) != "" {
+		lang = NormalizeLang(preferredLang)
+	}
+
 	return AppConfig{
-		Language:              lang,
-		ThemeMode:             ThemeModeSystem,
-		ShowTaskbarOverlay:    true,
-		ShowWeekly:            true,
-		ShowFiveHours:         true,
-		ShowRefreshTime:       false,
-		ShowSingleModelLabel:  false,
-		KeepEnglishLabels:     true,
-		CoexistTrafficMonitor: true,
-		TaskbarOffsetX:        0,
-		TrafficMonitorGap:     8,
-		ModelColumnGap:        14,
-		WarnThresholdPct:      75,
-		CritThresholdPct:      90,
-		RefreshIntervalSec:    30,
-		AutoStart:             false,
+		Language:             lang,
+		ThemeMode:            ThemeModeSystem,
+		ShowTaskbarOverlay:   true,
+		ShowWeekly:           true,
+		ShowFiveHours:        true,
+		ShowRefreshTime:      false,
+		ShowSingleModelLabel: false,
+		KeepEnglishLabels:    true,
+		TaskbarPreset:        "default",
+		TaskbarFontFamily:    "Segoe UI",
+		TaskbarFontSizePt:    10.5,
+		TaskbarOffsetX:       0,
+		AdjacentWidgetGap:    8,
+		ModelColumnGap:       16,
+		RefreshIntervalSec:   30,
+		AutoStart:            false,
 		Models: []ModelConfig{
 			{
 				ID:                "codex-main",
@@ -125,7 +171,7 @@ func DefaultConfig(detectedLang string) AppConfig {
 				ID:                "antigravity-main",
 				Platform:          "Gemini Antigravity",
 				DisplayName:       "Gemini Antigravity",
-				ShortLabel:        "Gemini",
+				ShortLabel:        "Antigravity",
 				Enabled:           false,
 				Order:             1,
 				SourceMode:        SourceModeAuto,
@@ -151,7 +197,7 @@ func DefaultConfig(detectedLang string) AppConfig {
 				ID:                "antigravity-pro",
 				Platform:          "Gemini Antigravity",
 				DisplayName:       "Antigravity · Gemini Pro",
-				ShortLabel:        "AGY-Pro",
+				ShortLabel:        "Antigravity-Pro",
 				Enabled:           false,
 				Order:             3,
 				SourceMode:        SourceModeAuto,
@@ -164,7 +210,7 @@ func DefaultConfig(detectedLang string) AppConfig {
 				ID:                "antigravity-flash",
 				Platform:          "Gemini Antigravity",
 				DisplayName:       "Antigravity · Gemini Flash",
-				ShortLabel:        "AGY-Flash",
+				ShortLabel:        "Antigravity-Flash",
 				Enabled:           false,
 				Order:             4,
 				SourceMode:        SourceModeAuto,
@@ -182,39 +228,62 @@ type ConfigStore struct {
 	cfg AppConfig
 }
 
-func NewConfigStore(detectedSysLang string) *ConfigStore {
+func NewConfigStore(defaultLang string) *ConfigStore {
 	cs := &ConfigStore{}
-	cs.loadOrInit(detectedSysLang)
+	cs.loadOrInit(defaultLang)
 	return cs
 }
 
-func (cs *ConfigStore) loadOrInit(detectedSysLang string) {
+func (cs *ConfigStore) loadOrInit(defaultLang string) {
+	if defaultLang == "" {
+		defaultLang = LangEnUS
+	}
 	path := ConfigFilePath()
 	data, err := os.ReadFile(path)
 	if err != nil {
-		cs.cfg = DefaultConfig(detectedSysLang)
+		cs.cfg = DefaultConfig(defaultLang)
 		_ = cs.saveUnlocked()
 		return
 	}
 	var loaded AppConfig
 	if err := json.Unmarshal(data, &loaded); err != nil {
-		cs.cfg = DefaultConfig(detectedSysLang)
+		cs.cfg = DefaultConfig(defaultLang)
 		_ = cs.saveUnlocked()
 		return
 	}
-	// Ensure bounds and defaults
+
 	loaded.Language = NormalizeLang(loaded.Language)
 	if loaded.RefreshIntervalSec < 5 {
 		loaded.RefreshIntervalSec = 30
 	}
-	if loaded.WarnThresholdPct <= 0 || loaded.WarnThresholdPct >= 100 {
-		loaded.WarnThresholdPct = 75
+	if loaded.TaskbarFontFamily == "" {
+		loaded.TaskbarFontFamily = "Segoe UI"
 	}
-	if loaded.CritThresholdPct <= loaded.WarnThresholdPct || loaded.CritThresholdPct > 100 {
-		loaded.CritThresholdPct = 90
+	if loaded.TaskbarFontSizePt < 8.0 || loaded.TaskbarFontSizePt > 18.0 {
+		loaded.TaskbarFontSizePt = 10.5
+	}
+	if loaded.TaskbarPreset == "" {
+		loaded.TaskbarPreset = "default"
+	}
+	if loaded.AdjacentWidgetGap <= 0 {
+		loaded.AdjacentWidgetGap = 8
+	}
+	if loaded.ModelColumnGap < 6 {
+		loaded.ModelColumnGap = 16
 	}
 	if len(loaded.Models) == 0 {
 		loaded.Models = DefaultConfig(loaded.Language).Models
+	}
+	// Migrate legacy v0.1 AGY-* short names automatically
+	for i := range loaded.Models {
+		switch loaded.Models[i].ShortLabel {
+		case "AGY-Pro":
+			loaded.Models[i].ShortLabel = "Antigravity-Pro"
+		case "AGY-Flash":
+			loaded.Models[i].ShortLabel = "Antigravity-Flash"
+		case "":
+			loaded.Models[i].ShortLabel = DefaultShortLabel(loaded.Models[i].ID)
+		}
 	}
 	sortModels(loaded.Models)
 	cs.cfg = loaded

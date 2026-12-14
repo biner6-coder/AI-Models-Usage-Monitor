@@ -18,6 +18,7 @@ var (
 	procGdipDeleteGraphics           = gdiplus.NewProc("GdipDeleteGraphics")
 	procGdipSetSmoothingMode         = gdiplus.NewProc("GdipSetSmoothingMode")
 	procGdipSetTextRenderingHint     = gdiplus.NewProc("GdipSetTextRenderingHint")
+	procGdipSetTextContrast          = gdiplus.NewProc("GdipSetTextContrast")
 	procGdipGraphicsClear            = gdiplus.NewProc("GdipGraphicsClear")
 	procGdipCreateSolidFill          = gdiplus.NewProc("GdipCreateSolidFill")
 	procGdipDeleteBrush              = gdiplus.NewProc("GdipDeleteBrush")
@@ -173,8 +174,9 @@ func NewCanvas(hdc uintptr, layeredTransparent bool) *Canvas {
 	// SmoothingModeAntiAlias = 4
 	procGdipSetSmoothingMode.Call(g, 4)
 	if layeredTransparent {
-		// TextRenderingHintAntiAliasGridFit = 3 (clean alpha mask on per-pixel transparent taskbar window)
+		// TextRenderingHintAntiAliasGridFit = 3 (grid-fitted glyph stems on per-pixel transparent taskbar window)
 		procGdipSetTextRenderingHint.Call(g, 3)
+		procGdipSetTextContrast.Call(g, 4)
 	} else {
 		// TextRenderingHintClearTypeGridFit = 5 (razor-sharp ClearType on opaque surfaces)
 		procGdipSetTextRenderingHint.Call(g, 5)
@@ -279,8 +281,8 @@ func (c *Canvas) StrokeRoundRect(x, y, w, h, radius, _ float32, col ARGB) {
 	procGdipDrawPolygonI.Call(c.g, pen, uintptr(unsafe.Pointer(&pts[0])), uintptr(len(pts)))
 }
 
-// openFont uses GdipCreateFontFromLogfontW (100% pointer/integer args, immune to Win64 XMM float register ABI!).
-func (c *Canvas) openFont(pxSize float32, bold bool) uintptr {
+// openFontWithFamily uses GdipCreateFontFromLogfontW (100% pointer/integer args, immune to Win64 XMM float register ABI!).
+func (c *Canvas) openFontWithFamily(familyName string, pxSize float32, bold bool) uintptr {
 	h := int32(math.Round(float64(pxSize)))
 	if h < 8 {
 		h = 8
@@ -295,7 +297,10 @@ func (c *Canvas) openFont(pxSize float32, bold bool) uintptr {
 	lf.LfCharSet = 1 // DEFAULT_CHARSET (full Unicode CJK + Latin fallback)
 	lf.LfQuality = 5 // CLEARTYPE_QUALITY
 
-	face, _ := syscall.UTF16FromString("Microsoft YaHei UI")
+	if familyName == "" {
+		familyName = "Microsoft YaHei UI"
+	}
+	face, _ := syscall.UTF16FromString(familyName)
 	copy(lf.LfFaceName[:], face)
 
 	var font uintptr
@@ -311,12 +316,20 @@ func (c *Canvas) openFont(pxSize float32, bold bool) uintptr {
 	return font
 }
 
-// align: 0=left, 1=center, 2=right; vAlign: 0=top, 1=middle, 2=bottom
+func (c *Canvas) openFont(pxSize float32, bold bool) uintptr {
+	return c.openFontWithFamily("Microsoft YaHei UI", pxSize, bold)
+}
+
 func (c *Canvas) DrawText(text string, r RectF, pxSize float32, bold bool, col ARGB, align, vAlign int, noWrap bool) {
+	c.DrawTextFont(text, "", r, pxSize, bold, col, align, vAlign, noWrap)
+}
+
+// align: 0=left, 1=center, 2=right; vAlign: 0=top, 1=middle, 2=bottom
+func (c *Canvas) DrawTextFont(text, familyName string, r RectF, pxSize float32, bold bool, col ARGB, align, vAlign int, noWrap bool) {
 	if text == "" {
 		return
 	}
-	font := c.openFont(pxSize, bold)
+	font := c.openFontWithFamily(familyName, pxSize, bold)
 	if font == 0 {
 		return
 	}
@@ -341,22 +354,34 @@ func (c *Canvas) DrawText(text string, r RectF, pxSize float32, bold bool, col A
 	}
 	defer procGdipDeleteBrush.Call(brush)
 
+	// Snap layout rect to integer pixel boundaries to prevent vertical/horizontal sub-pixel stem blur
+	snapped := RectF{
+		X:      float32(math.Round(float64(r.X))),
+		Y:      float32(math.Round(float64(r.Y))),
+		Width:  float32(math.Ceil(float64(r.Width))),
+		Height: float32(math.Round(float64(r.Height))),
+	}
+
 	procGdipDrawString.Call(
 		c.g,
 		uintptr(unsafe.Pointer(u16(text))),
 		^uintptr(0),
 		font,
-		uintptr(unsafe.Pointer(&r)),
+		uintptr(unsafe.Pointer(&snapped)),
 		sf,
 		brush,
 	)
 }
 
 func (c *Canvas) MeasureTextWidth(text string, pxSize float32, bold bool) float32 {
+	return c.MeasureTextWidthFont(text, "", pxSize, bold)
+}
+
+func (c *Canvas) MeasureTextWidthFont(text, familyName string, pxSize float32, bold bool) float32 {
 	if text == "" {
 		return 0
 	}
-	font := c.openFont(pxSize, bold)
+	font := c.openFontWithFamily(familyName, pxSize, bold)
 	if font == 0 {
 		return float32(len(text)) * pxSize * 0.6
 	}

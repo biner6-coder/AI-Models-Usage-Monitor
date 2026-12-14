@@ -229,7 +229,7 @@ func main() {
 		orig string
 	}{
 		{"cmd/app", "AI Models Usage Monitor", "AIModelsUsageMonitor.exe"},
-		{"cmd/installer", "AI Models Usage Monitor Setup", "AI Models Usage Monitor_v0.1.exe"},
+		{"cmd/installer", "AI Models Usage Monitor Setup", "AI Models Usage Monitor_v0.2-windows-x64.exe"},
 		{"cmd/uninstaller", "AI Models Usage Monitor Uninstaller", "unins000.exe"},
 	}
 
@@ -487,7 +487,7 @@ func buildWindowsSyso(master *image.NRGBA, sizes []int, fileDesc, origFilename s
 
 	manifestXML := []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="0.1.0.0" processorArchitecture="amd64" name="AIModelsUsageMonitor" type="win32"/>
+  <assemblyIdentity version="0.2.0.0" processorArchitecture="amd64" name="AIModelsUsageMonitor" type="win32"/>
   <description>AI Models Usage Monitor</description>
   <dependency>
     <dependentAssembly>
@@ -746,9 +746,9 @@ func buildVersionResource(fileDesc, origFilename string) []byte {
 	var ffi bytes.Buffer
 	binary.Write(&ffi, binary.LittleEndian, uint32(0xFEEF04BD)) // dwSignature
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00010000)) // dwStrucVersion
-	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000001)) // dwFileVersionMS = 0.1
+	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000002)) // dwFileVersionMS = 0.2
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000000)) // dwFileVersionLS = 0.0
-	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000001)) // dwProductVersionMS = 0.1
+	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000002)) // dwProductVersionMS = 0.2
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000000)) // dwProductVersionLS = 0.0
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x3F))       // dwFileFlagsMask
 	binary.Write(&ffi, binary.LittleEndian, uint32(0))          // dwFileFlags
@@ -761,12 +761,12 @@ func buildVersionResource(fileDesc, origFilename string) []byte {
 	kv := [][2]string{
 		{"CompanyName", "biner6-coder"},
 		{"FileDescription", fileDesc},
-		{"FileVersion", "0.1.0.0"},
+		{"FileVersion", "0.2.0.0"},
 		{"InternalName", "AIModelsUsageMonitor"},
 		{"LegalCopyright", "Copyright (c) 2026 biner6-coder"},
 		{"OriginalFilename", origFilename},
 		{"ProductName", "AI Models Usage Monitor"},
-		{"ProductVersion", "0.1.0"},
+		{"ProductVersion", "0.2.0"},
 	}
 	var strNodes [][]byte
 	for _, pair := range kv {

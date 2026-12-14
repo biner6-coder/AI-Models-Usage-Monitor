@@ -266,6 +266,7 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 		fw.App.History.Show()
 	})
 	drawSmallBtn("btn_refresh", txt.FlyoutRefreshBtn, func() {
+		core.InvalidateAgyCache()
 		fw.App.Service.RefreshAll(true)
 	})
 
@@ -288,9 +289,13 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 			cv.StrokeRoundRect(pad, curY, cardW, cardH, 9*scale, 1, pal.Border)
 
 			// Card title + platform badge
-			cv.DrawText(s.DisplayName, RectF{X: pad + 12*scale, Y: curY + 8*scale, Width: cardW * 0.65, Height: 20 * scale}, 13*scale, true, pal.TextPrimary, 0, 1, true)
+			titleLabel := s.DisplayName
+			if s.ShortLabel != "" && s.ShortLabel != s.DisplayName {
+				titleLabel = fmt.Sprintf("%s (%s)", s.DisplayName, s.ShortLabel)
+			}
+			cv.DrawText(titleLabel, RectF{X: pad + 12*scale, Y: curY + 8*scale, Width: cardW * 0.68, Height: 20 * scale}, 13*scale, true, pal.TextPrimary, 0, 1, true)
 			srcBadge := txt.SourceManual
-			if s.ActiveSource == "auto-log" {
+			if s.ActiveSource == "agy-cli" || s.ActiveSource == "codex-log" {
 				srcBadge = txt.SourceAuto
 			} else if s.ActiveSource == "custom" {
 				srcBadge = txt.SourceCustom
@@ -298,8 +303,8 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 			cv.DrawText(srcBadge, RectF{X: pad + cardW*0.5, Y: curY + 8*scale, Width: cardW*0.5 - 12*scale, Height: 20 * scale}, 10.5*scale, false, pal.Accent, 2, 1, true)
 
 			// Row 1: Weekly Quota bar + refresh text
-			drawQuotaBar := func(yOff float32, title string, pct float64, rem time.Duration) {
-				col := StatusColor(pct, cfg.WarnThresholdPct, cfg.CritThresholdPct, pal)
+			drawQuotaBar := func(yOff float32, title string, pct float64, hasReset bool, rem time.Duration) {
+				col := pal.Accent
 				cv.DrawText(title, RectF{X: pad + 12*scale, Y: yOff, Width: cardW * 0.6, Height: 16 * scale}, 11.5*scale, false, pal.TextPrimary, 0, 1, true)
 				cv.DrawText(fmt.Sprintf("%.0f%%", pct), RectF{X: pad + cardW - 80*scale, Y: yOff, Width: 68 * scale, Height: 16 * scale}, 12*scale, true, col, 2, 1, true)
 
@@ -319,12 +324,12 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 					cv.FillRoundRect(barX, barY, fillW, barH, 3*scale, col)
 				}
 
-				remText := core.FormatRefreshSentence(cfg.Language, rem)
+				remText := core.FormatBucketRefreshSentence(cfg.Language, hasReset, rem)
 				cv.DrawText(remText, RectF{X: barX, Y: barY + 7*scale, Width: barW, Height: 15 * scale}, 10.5*scale, false, pal.TextMuted, 0, 1, true)
 			}
 
-			drawQuotaBar(curY+32*scale, txt.WeeklyQuotaLabel, s.WeeklyPct, s.WeeklyRemaining)
-			drawQuotaBar(curY+73*scale, txt.FiveHourLabel, s.FiveHourPct, s.FiveHourRemaining)
+			drawQuotaBar(curY+32*scale, txt.WeeklyQuotaLabel, s.WeeklyPct, s.WeeklyHasReset, s.WeeklyRemaining)
+			drawQuotaBar(curY+73*scale, txt.FiveHourLabel, s.FiveHourPct, s.FiveHourHasReset, s.FiveHourRemaining)
 
 			curY += cardH + 10*scale
 		}

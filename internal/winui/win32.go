@@ -91,6 +91,7 @@ var (
 	procShellNotifyIconW      = shell32.NewProc("Shell_NotifyIconW")
 	procSHBrowseForFolderW    = shell32.NewProc("SHBrowseForFolderW")
 	procSHGetPathFromIDListW  = shell32.NewProc("SHGetPathFromIDListW")
+	procShellExecuteW         = shell32.NewProc("ShellExecuteW")
 
 	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
 	procRegCreateKeyExW  = advapi32.NewProc("RegCreateKeyExW")
@@ -139,6 +140,7 @@ const (
 	WM_SIZE          = 0x0005
 	WM_ACTIVATE      = 0x0006
 	WM_SETFONT       = 0x0030
+	WM_GETMINMAXINFO = 0x0024
 	WM_PAINT         = 0x000F
 	WM_CLOSE         = 0x0010
 	WM_ERASEBKGND    = 0x0014
@@ -305,6 +307,25 @@ type MONITORINFO struct {
 	RcMonitor RECT
 	RcWork    RECT
 	DwFlags   uint32
+}
+
+type MINMAXINFO struct {
+	PtReserved     POINT
+	PtMaxSize      POINT
+	PtMaxPosition  POINT
+	PtMinTrackSize POINT
+	PtMaxTrackSize POINT
+}
+
+func OpenBrowserURL(url string) {
+	procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16("open"))),
+		uintptr(unsafe.Pointer(u16(url))),
+		0,
+		0,
+		SW_SHOWNORMAL,
+	)
 }
 
 type BROWSEINFOW struct {

@@ -23,8 +23,7 @@ func main() {
 		}
 	}
 
-	sysLang := winui.DetectWindowsLanguage()
-	cfgStore := core.NewConfigStore(sysLang)
+	cfgStore := core.NewConfigStore(core.LangEnUS)
 	lang := cfgStore.Get().Language
 	txt := core.T(lang)
 
