@@ -41,10 +41,10 @@ func NewHistoryWindow(app *AppController) *HistoryWindow {
 		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
 		LpfnWndProc:   syscall.NewCallback(historyWndProc),
 		HInstance:     app.HInstance,
-		HIcon:         app.iconApp,
+		HIcon:         app.CurrentAppIconBig(),
 		HCursor:       arrow,
 		LpszClassName: cls,
-		HIconSm:       app.iconApp,
+		HIconSm:       app.CurrentAppIconSmall(),
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	return hw
@@ -88,6 +88,7 @@ func (hw *HistoryWindow) Show() {
 	}
 	cfg := hw.App.Service.Config.Get()
 	ApplyWin11WindowAttributes(hw.Hwnd, ResolveAppDarkTheme(cfg.ThemeMode), true)
+	hw.App.ApplyWindowIcon(hw.Hwnd)
 	procSetWindowTextW.Call(hw.Hwnd, uintptr(unsafe.Pointer(u16(core.T(cfg.Language).HistoryTitle))))
 	procShowWindow.Call(hw.Hwnd, SW_RESTORE)
 	procSetForegroundWindow.Call(hw.Hwnd)

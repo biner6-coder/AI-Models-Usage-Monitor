@@ -116,6 +116,26 @@ func TestAgyBucketRemainingAndResetMatchesUI(t *testing.T) {
 	}
 }
 
+func TestConfigYAMLRoundTrip(t *testing.T) {
+	orig := DefaultConfig(LangZhCN)
+	orig.TaskbarLineGapPx = 3
+	orig.OnboardingCompleted = true
+	orig.RefreshIntervalSec = 45
+	orig.Models[1].Enabled = true
+
+	data := MarshalConfigYAML(orig)
+	var parsed AppConfig
+	if err := UnmarshalConfigYAML(data, &parsed); err != nil {
+		t.Fatalf("UnmarshalConfigYAML failed: %v", err)
+	}
+	if parsed.Language != LangZhCN || parsed.TaskbarLineGapPx != 3 || !parsed.OnboardingCompleted || parsed.RefreshIntervalSec != 45 {
+		t.Fatalf("round-trip mismatch: %+v", parsed)
+	}
+	if len(parsed.Models) != len(orig.Models) || !parsed.Models[1].Enabled {
+		t.Fatalf("models round-trip mismatch: %+v", parsed.Models)
+	}
+}
+
 func TestCompareSemver(t *testing.T) {
 	if compareSemver("0.3", "0.2") <= 0 {
 		t.Fatalf("expected 0.3 > 0.2")

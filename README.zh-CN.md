@@ -15,7 +15,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [产品需求文档 (PRD)](PRD.md)
 
-[![Version](https://img.shields.io/badge/版本-v0.2-16b979.svg)](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases)
+[![Version](https://img.shields.io/badge/版本-v0.3-16b979.svg)](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases)
 [![Platform](https://img.shields.io/badge/平台-Windows%2010%20%7C%2011%20(x64)-0078D4.svg)](#)
 [![Roadmap](https://img.shields.io/badge/路线图-macOS%20arm64%20%7C%20微软商店-64748b.svg)](#版本路线图)
 [![Dependencies](https://img.shields.io/badge/第三方依赖-0%20依赖-brightgreen.svg)](#跨平台零依赖架构)
@@ -32,45 +32,40 @@
 **AI 模型用量监控（AI Models Usage Monitor）** 以超轻量级原生窗口直接常驻于 **Windows 10 / Windows 11 任务栏**，一眼查看实时配额比例与完全刷新剩余时间。
 
 ```text
-Weekly    68%
-5 Hours   82%
+  Weekly   41% (5d 23h)
+ 5 Hours    6% (2h 50m)
 ```
-> 支持任务栏直接勾选或悬停调出刷新倒计时：`it will fully refresh in 6 days, 2 hours.`
+> 支持任务栏直接勾选或悬停调出刷新倒计时：`it will fully refresh in 5 days, 23 hours.`
 
 ---
 
 ## 核心特性
 
 - **聚焦主流 AI 编程配额与官方精准倒计时同步**
-  - 原生支持 **ChatGPT Codex** 与 **Gemini Antigravity**（`Antigravity`、`Antigravity-Pro`、`Antigravity-Flash`、`Codex`、`Codex-o4`）。
+  - 原生支持 **ChatGPT Codex** 与 **Gemini Antigravity**（`Codex`、`Antigravity`、`Codex-o4`、`Antigravity-Pro`、`Antigravity-Flash`）。
   - 支持通过 Google Antigravity 官方 CLI（`agy usage --json`）与本地 OpenAI Codex 会话限额日志（`~/.codex/sessions`）自动同步真实配额与精确刷新时间，也支持手动校准并自定义**自动获取时间间隔**。
-- **自定义模型显示名称、自由排序与居中合并布局（固定直显，不轮播）**
-  - 支持自由勾选单个或多个模型，并通过 `↑ 上移` / `↓ 下移` 调整从左到右**固定并排显示顺序（无轮播）**。
-  - 用户可在设置中**自定义所有模型在任务栏显示的名称**；开启模型名称显示时，单个名称在指标左侧**合并上下居中**展示，清爽对齐。
-- **高清非加粗任务栏字体、字号调节与 5 套预设方案**
-  - 采用整数像素对齐与笔触对比度增强的非加粗高清字体渲染，默认字号更清晰醒目。
-  - 设置内置 **5 套精选预设方案**（经典清晰、高清大字号、等宽数字对齐、极客编程风、紧凑省空间），并支持自由切换**任务栏字体**、**字号大小**、**水平偏移微调**与**多模型并排间距**。
+- **像素级任务栏对齐排版、行距微调与 5 套字体预设**
+  - `Weekly`（`y`）与 `5 Hours`（`s`）严格**靠右对齐**，剩余量 `%` 符号**上下垂直对齐**，两行相对任务栏**上下中线对称居中**，支持手动微调**上下行距（px）**、水平偏移与多模型并排间距（固定直显，不轮播）。
+  - 采用非加粗高清字体渲染，内置 **5 套精选预设方案**、字体下拉选择与字号调节。
+  - 深浅色任务栏与系统托盘图标均完整呈现清晰的透明环形 **`AI`** 字样。
+- **首次启动配置向导与外部 `config.yaml`**
+  - 安装后首次启动自动弹出 **3 步引导向导**，快速引导完成监控模型勾选、数据源/校准设置与自动获取时间间隔配置。
+  - 所有用户配置自动生成并持久化在外部可读的 **`config.yaml`** 文件中（优先位于安装目录，只读目录自动回落至 `%LOCALAPPDATA%\AIModelsUsageMonitor`），不锁死在程序内部。
 - **本地历史用量统计**
-  - 自动在本地 `%LOCALAPPDATA%\AIModelsUsageMonitor` 记录各时段额度变化与消耗增量。
   - 支持**按具体日期（24 小时各时段分布）**、**最近 24 小时**、**最近 7 天**、**最近 30 天**及**按模型筛选**查看可视化趋势图与明细列表，支持一键导出 **CSV**。
-- **可自由拉伸的设置窗口、深浅色主题与检查更新**
-  - 设置窗口支持**鼠标拖拽边缘自由调整大小**，完整适配 **Windows 11 深色（Dark）与浅色（Light）主题**。
-  - 内置当前版本信息、项目 GitHub 快捷跳转与一键**在线检查更新**功能。
-- **下拉式 5 国多语言选择（默认英语）**
-  - 安装包与软件设置均采用整洁的**下拉选择框**切换 5 种语言（**English、简体中文、繁體中文、日本語、한국어**），默认语言为 **English**。
+- **零卡顿异步刷新、可拉伸设置窗口与检查更新**
+  - 所有配额拉取均采用后台异步调度，设置点击顺滑零卡顿；设置与历史窗口均支持**鼠标拖拽边缘自由缩放**，完整适配 **Windows 11 深色与浅色主题**。
+  - 下拉式 5 国多语言选择（默认 **English**，支持简中/繁中/英/日/韩）、内置版本号与一键**在线检查更新**。
 - **极致轻量化与零额外依赖**
-  - 纯 Go 标准库 + Windows 原生 Win32 / GDI+ / DWM 接口开发（`go.mod` **零第三方依赖包**），主程序仅约 `3.6 MB`，无需安装任何外部运行时。
+  - 纯 Go 标准库 + Windows 原生 Win32 / GDI+ / DWM 接口开发（`go.mod` **零第三方依赖包**），无需安装任何外部运行时。
 
 ---
 
 ## 安装与使用
 
-### 方式一：使用安装包安装（`AI Models Usage Monitor_v0.2-windows-x64.exe`）
-1. 从 [GitHub Releases](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases) 下载并运行 **`AI Models Usage Monitor_v0.2-windows-x64.exe`**。
-2. 可在顶部下拉框切换语言（默认 **English**），自定义选择**安装目录**，并按需勾选：
-   - `[x]` 生成桌面快捷方式
-   - `[x]` 建立开始菜单快捷方式
-   - `[x]` **开机自动启动 AI Models Usage Monitor**
+### 方式一：使用安装包安装（`AI Models Usage Monitor_v0.3-windows-x64.exe`）
+1. 从 [GitHub Releases](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases) 下载并运行 **`AI Models Usage Monitor_v0.3-windows-x64.exe`**。
+2. 覆盖升级时安装包会**自动检测上次安装位置**；顶部下拉框可切换 5 国语言（默认 **English**），支持勾选桌面快捷方式、开始菜单快捷方式及**开机自动启动**。
 3. 安装完成后，可随时在 **Windows 控制面板 → 卸载程序**（或 Windows 11 **设置 → 已安装的应用**）中一键干净卸载。
 
 ### 方式二：从源码编译
@@ -88,17 +83,18 @@ go run ./tools/build
 
 ## 跨平台零依赖架构
 
-- **`internal/core`（跨平台核心层）**：100% 平台无关的数据采集引擎（`agy usage --json` / Codex）、在线更新检测、本地历史用量统计、配置持久化与 5 国多语言词典，可直接交叉编译至 `darwin/arm64`。
-- **`internal/winui`（Windows 原生视图层）**：基于 32 位逐像素 Alpha 分层窗口与双缓冲 GDI+ / DWM 渲染任务栏窗口、圆角详情卡片、可拉伸设置中心与历史统计图表。
+- **`internal/core`（跨平台核心层）**：100% 平台无关的 `config.yaml` 编解码、数据采集引擎（`agy usage --json` / Codex）、异步调度、在线更新检测、本地历史统计与 5 国多语言词典，可直接交叉编译至 `darwin/arm64`。
+- **`internal/winui`（Windows 原生视图层）**：基于 32 位逐像素 Alpha 分层窗口与双缓冲 GDI+ / DWM 渲染任务栏窗口、圆角详情卡片、可拉伸设置中心、历史统计图表与首次启动向导。
 
 ---
 
 ## 版本路线图
 
 - [x] **`v0.1` — Windows 10 / 11 首发版本**
-- [x] **`v0.2` — 任务栏字体预设、自定义模型命名、官方 `agy` 配额同步与体验全面升级 (Windows x64)**
-- [ ] **`v0.3` — macOS arm64 (Apple Silicon) 顶部菜单栏版本**
-- [ ] **`v0.4` — Microsoft Store 正式上架**
+- [x] **`v0.2` — 任务栏字体预设、官方 `agy` 配额同步与可缩放设置**
+- [x] **`v0.3` — 外部 `config.yaml`、首次启动向导、任务栏右对齐中线排版与稳定性全面修复**
+- [ ] **`v0.4` — macOS arm64 (Apple Silicon) 顶部菜单栏版本**
+- [ ] **`v0.5` — Microsoft Store 正式上架**
 
 ---
 

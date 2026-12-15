@@ -42,10 +42,10 @@ func NewFlyoutWindow(app *AppController) *FlyoutWindow {
 		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
 		LpfnWndProc:   syscall.NewCallback(flyoutWndProc),
 		HInstance:     app.HInstance,
-		HIcon:         app.iconApp,
+		HIcon:         app.CurrentAppIconBig(),
 		HCursor:       arrow,
 		LpszClassName: cls,
-		HIconSm:       app.iconApp,
+		HIconSm:       app.CurrentAppIconSmall(),
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
@@ -267,7 +267,7 @@ func (fw *FlyoutWindow) paint(hdc uintptr) {
 	})
 	drawSmallBtn("btn_refresh", txt.FlyoutRefreshBtn, func() {
 		core.InvalidateAgyCache()
-		fw.App.Service.RefreshAll(true)
+		fw.App.Service.RefreshAsync(true)
 	})
 
 	snaps := fw.App.Service.ActiveSnapshots()

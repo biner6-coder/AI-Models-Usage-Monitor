@@ -5,13 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
-const AppVersion = "0.2"
+const AppVersion = "0.3"
 const AppFolderName = "AIModelsUsageMonitor"
 
 const (
@@ -30,15 +29,16 @@ type TaskbarPresetDef struct {
 	ID         string
 	FontFamily string
 	FontSizePt float64
+	LineGapPx  int
 	ModelGap   int
 }
 
 var TaskbarPresets = []TaskbarPresetDef{
-	{ID: "default", FontFamily: "Segoe UI", FontSizePt: 10.5, ModelGap: 16},
-	{ID: "large", FontFamily: "Segoe UI", FontSizePt: 11.5, ModelGap: 20},
-	{ID: "monospace", FontFamily: "Consolas", FontSizePt: 10.5, ModelGap: 16},
-	{ID: "developer", FontFamily: "Cascadia Mono", FontSizePt: 10.0, ModelGap: 16},
-	{ID: "compact", FontFamily: "Microsoft YaHei UI", FontSizePt: 9.5, ModelGap: 12},
+	{ID: "default", FontFamily: "Segoe UI", FontSizePt: 10.5, LineGapPx: 0, ModelGap: 16},
+	{ID: "large", FontFamily: "Segoe UI", FontSizePt: 11.5, LineGapPx: 1, ModelGap: 20},
+	{ID: "monospace", FontFamily: "Consolas", FontSizePt: 10.5, LineGapPx: 0, ModelGap: 16},
+	{ID: "developer", FontFamily: "Cascadia Mono", FontSizePt: 10.0, LineGapPx: 0, ModelGap: 16},
+	{ID: "compact", FontFamily: "Microsoft YaHei UI", FontSizePt: 9.5, LineGapPx: -1, ModelGap: 12},
 }
 
 var TaskbarFontFamilies = []string{
@@ -56,7 +56,7 @@ type ModelConfig struct {
 	ID                string  `json:"id"`
 	Platform          string  `json:"platform"`
 	DisplayName       string  `json:"display_name"`
-	ShortLabel        string  `json:"short_label"` // User-customizable taskbar display name
+	ShortLabel        string  `json:"short_label"`
 	Enabled           bool    `json:"enabled"`
 	Order             int     `json:"order"`
 	SourceMode        string  `json:"source_mode"`
@@ -70,6 +70,7 @@ type ModelConfig struct {
 type AppConfig struct {
 	Language             string        `json:"language"`
 	ThemeMode            string        `json:"theme_mode"`
+	OnboardingCompleted  bool          `json:"onboarding_completed"`
 	ShowTaskbarOverlay   bool          `json:"show_taskbar_overlay"`
 	ShowWeekly           bool          `json:"show_weekly"`
 	ShowFiveHours        bool          `json:"show_five_hours"`
@@ -79,6 +80,7 @@ type AppConfig struct {
 	TaskbarPreset        string        `json:"taskbar_preset"`
 	TaskbarFontFamily    string        `json:"taskbar_font_family"`
 	TaskbarFontSizePt    float64       `json:"taskbar_font_size_pt"`
+	TaskbarLineGapPx     int           `json:"taskbar_line_gap_px"`
 	TaskbarOffsetX       int           `json:"taskbar_offset_x"`
 	AdjacentWidgetGap    int           `json:"adjacent_widget_gap"`
 	ModelColumnGap       int           `json:"model_column_gap"`
@@ -105,8 +107,29 @@ func AppDataDir() string {
 	return dir
 }
 
+// ConfigFilePath stores config.yaml right alongside the executable when its folder is writable
+// (excluding Program Files / WindowsApps / temp go-test dirs), and falls back to %LOCALAPPDATA%\AIModelsUsageMonitor\config.yaml.
 func ConfigFilePath() string {
-	return filepath.Join(AppDataDir(), "config.json")
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		exeDir := filepath.Dir(exe)
+		low := strings.ToLower(exeDir)
+		isTemp := strings.Contains(low, "go-build") || strings.Contains(low, `\temp\`) || strings.Contains(low, `/tmp/`)
+		isReadOnlySystem := strings.Contains(low, `\program files`) || strings.Contains(low, `\windowsapps\`)
+		if !isTemp && !isReadOnlySystem {
+			candidate := filepath.Join(exeDir, "config.yaml")
+			if _, stErr := os.Stat(candidate); stErr == nil {
+				return candidate
+			}
+			// Check directory writability
+			probe := filepath.Join(exeDir, ".write_test_tmp")
+			if f, wErr := os.Create(probe); wErr == nil {
+				_ = f.Close()
+				_ = os.Remove(probe)
+				return candidate
+			}
+		}
+	}
+	return filepath.Join(AppDataDir(), "config.yaml")
 }
 
 func DefaultShortLabel(modelID string) string {
@@ -139,6 +162,7 @@ func DefaultConfig(preferredLang string) AppConfig {
 	return AppConfig{
 		Language:             lang,
 		ThemeMode:            ThemeModeSystem,
+		OnboardingCompleted:  false,
 		ShowTaskbarOverlay:   true,
 		ShowWeekly:           true,
 		ShowFiveHours:        true,
@@ -148,6 +172,7 @@ func DefaultConfig(preferredLang string) AppConfig {
 		TaskbarPreset:        "default",
 		TaskbarFontFamily:    "Segoe UI",
 		TaskbarFontSizePt:    10.5,
+		TaskbarLineGapPx:     0,
 		TaskbarOffsetX:       0,
 		AdjacentWidgetGap:    8,
 		ModelColumnGap:       16,
@@ -224,34 +249,56 @@ func DefaultConfig(preferredLang string) AppConfig {
 }
 
 type ConfigStore struct {
-	mu  sync.RWMutex
-	cfg AppConfig
+	mu   sync.RWMutex
+	path string
+	cfg  AppConfig
 }
 
 func NewConfigStore(defaultLang string) *ConfigStore {
-	cs := &ConfigStore{}
+	return NewConfigStoreAt(ConfigFilePath(), defaultLang)
+}
+
+func NewConfigStoreAt(configPath, defaultLang string) *ConfigStore {
+	cs := &ConfigStore{path: configPath}
 	cs.loadOrInit(defaultLang)
 	return cs
+}
+
+func (cs *ConfigStore) FilePath() string {
+	return cs.path
 }
 
 func (cs *ConfigStore) loadOrInit(defaultLang string) {
 	if defaultLang == "" {
 		defaultLang = LangEnUS
 	}
-	path := ConfigFilePath()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		cs.cfg = DefaultConfig(defaultLang)
-		_ = cs.saveUnlocked()
-		return
-	}
-	var loaded AppConfig
-	if err := json.Unmarshal(data, &loaded); err != nil {
-		cs.cfg = DefaultConfig(defaultLang)
-		_ = cs.saveUnlocked()
-		return
+	base := DefaultConfig(defaultLang)
+
+	// 1. Primary external config.yaml
+	if data, err := os.ReadFile(cs.path); err == nil && len(data) > 0 {
+		if uErr := UnmarshalConfigYAML(data, &base); uErr == nil {
+			cs.cfg = sanitizeConfig(base)
+			return
+		}
 	}
 
+	// 2. Migrate legacy v0.1/v0.2 config.json from AppData if present
+	legacyPath := filepath.Join(AppDataDir(), "config.json")
+	if legacyBytes, err := os.ReadFile(legacyPath); err == nil && len(legacyBytes) > 0 {
+		var legacy AppConfig
+		if json.Unmarshal(legacyBytes, &legacy) == nil {
+			// Keep onboarding_completed=false once on v0.3 upgrade so user can experience the wizard
+			cs.cfg = sanitizeConfig(legacy)
+			_ = cs.saveUnlocked()
+			return
+		}
+	}
+
+	cs.cfg = sanitizeConfig(base)
+	_ = cs.saveUnlocked()
+}
+
+func sanitizeConfig(loaded AppConfig) AppConfig {
 	loaded.Language = NormalizeLang(loaded.Language)
 	if loaded.RefreshIntervalSec < 5 {
 		loaded.RefreshIntervalSec = 30
@@ -261,6 +308,9 @@ func (cs *ConfigStore) loadOrInit(defaultLang string) {
 	}
 	if loaded.TaskbarFontSizePt < 8.0 || loaded.TaskbarFontSizePt > 18.0 {
 		loaded.TaskbarFontSizePt = 10.5
+	}
+	if loaded.TaskbarLineGapPx < -8 || loaded.TaskbarLineGapPx > 16 {
+		loaded.TaskbarLineGapPx = 0
 	}
 	if loaded.TaskbarPreset == "" {
 		loaded.TaskbarPreset = "default"
@@ -274,28 +324,12 @@ func (cs *ConfigStore) loadOrInit(defaultLang string) {
 	if len(loaded.Models) == 0 {
 		loaded.Models = DefaultConfig(loaded.Language).Models
 	}
-	// Migrate legacy v0.1 AGY-* short names automatically
 	for i := range loaded.Models {
-		switch loaded.Models[i].ShortLabel {
-		case "AGY-Pro":
-			loaded.Models[i].ShortLabel = "Antigravity-Pro"
-		case "AGY-Flash":
-			loaded.Models[i].ShortLabel = "Antigravity-Flash"
-		case "":
-			loaded.Models[i].ShortLabel = DefaultShortLabel(loaded.Models[i].ID)
-		}
+		loaded.Models[i].Order = i
+		// Always normalize to canonical short labels
+		loaded.Models[i].ShortLabel = DefaultShortLabel(loaded.Models[i].ID)
 	}
-	sortModels(loaded.Models)
-	cs.cfg = loaded
-}
-
-func sortModels(models []ModelConfig) {
-	sort.SliceStable(models, func(i, j int) bool {
-		return models[i].Order < models[j].Order
-	})
-	for i := range models {
-		models[i].Order = i
-	}
+	return loaded
 }
 
 func (cs *ConfigStore) Get() AppConfig {
@@ -322,14 +356,12 @@ func (cs *ConfigStore) Update(mutator func(*AppConfig)) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	mutator(&cs.cfg)
-	sortModels(cs.cfg.Models)
+	cs.cfg = sanitizeConfig(cs.cfg)
 	return cs.saveUnlocked()
 }
 
 func (cs *ConfigStore) saveUnlocked() error {
-	data, err := json.MarshalIndent(cs.cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(ConfigFilePath(), data, 0644)
+	_ = os.MkdirAll(filepath.Dir(cs.path), 0755)
+	data := MarshalConfigYAML(cs.cfg)
+	return os.WriteFile(cs.path, data, 0644)
 }

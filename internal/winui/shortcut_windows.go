@@ -163,7 +163,7 @@ func RegisterUninstallEntry(installDir, mainExe, uninsExe string, estimatedSizeK
 	}
 
 	setStr("DisplayName", "AI Models Usage Monitor")
-	setStr("DisplayVersion", "0.2")
+	setStr("DisplayVersion", "0.3")
 	setStr("Publisher", "biner6-coder")
 	setStr("DisplayIcon", mainExe+",0")
 	setStr("InstallLocation", installDir)
@@ -178,6 +178,37 @@ func RegisterUninstallEntry(installDir, mainExe, uninsExe string, estimatedSizeK
 
 func RemoveUninstallEntry() {
 	procRegDeleteKeyW.Call(HKEY_CURRENT_USER, uintptr(unsafe.Pointer(u16(UninstallRegSubKey))))
+}
+
+// ReadPreviousInstallDir detects the previous installation folder from the Windows Uninstall registry.
+func ReadPreviousInstallDir() string {
+	const hkeyLocalMachine = uintptr(0x80000002)
+	for _, root := range []uintptr{HKEY_CURRENT_USER, hkeyLocalMachine} {
+		var hKey uintptr
+		ret, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(UninstallRegSubKey))), 0, KEY_READ, uintptr(unsafe.Pointer(&hKey)))
+		if ret != 0 {
+			continue
+		}
+		var buf [520]uint16
+		var sz uint32 = uint32(len(buf) * 2)
+		var regType uint32
+		r2, _, _ := procRegQueryValueExW.Call(
+			hKey,
+			uintptr(unsafe.Pointer(u16("InstallLocation"))),
+			0,
+			uintptr(unsafe.Pointer(&regType)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&sz)),
+		)
+		procRegCloseKey.Call(hKey)
+		if r2 == 0 && regType == REG_SZ && sz >= 2 {
+			path := syscall.UTF16ToString(buf[:sz/2])
+			if path != "" {
+				return path
+			}
+		}
+	}
+	return ""
 }
 
 func StopRunningMonitorInstance() {

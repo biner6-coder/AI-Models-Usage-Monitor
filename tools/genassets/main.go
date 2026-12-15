@@ -202,23 +202,81 @@ func main() {
 		panic(err)
 	}
 
+	// Build universal high-contrast app icon (bright white "AI" with subtle dark-navy outline so "AI" is clearly visible on BOTH dark taskbar and light Explorer!)
+	universalImg := image.NewNRGBA(image.Rect(0, 0, cropSize, cropSize))
+	copy(universalImg.Pix, darkImg.Pix)
+	// Dilate inner "AI" alpha mask slightly to create a sleek dark-navy halo behind the white "AI" glyphs
+	haloR := 18
+	innerLimit := rIn * 0.86
+	for y := 0; y < cropSize; y++ {
+		dy := float64(startY+y) - cy
+		for x := 0; x < cropSize; x++ {
+			dx := float64(startX+x) - cx
+			if math.Hypot(dx, dy) >= innerLimit {
+				continue
+			}
+			cur := darkImg.NRGBAAt(x, y)
+			if cur.A >= 240 {
+				continue
+			}
+			// Sample neighborhood for max glyph alpha within haloR
+			var maxA uint8
+			for oy := -haloR; oy <= haloR; oy += 3 {
+				ny := y + oy
+				if ny < 0 || ny >= cropSize {
+					continue
+				}
+				for ox := -haloR; ox <= haloR; ox += 3 {
+					nx := x + ox
+					if nx < 0 || nx >= cropSize || ox*ox+oy*oy > haloR*haloR {
+						continue
+					}
+					if a := darkImg.NRGBAAt(nx, ny).A; a > maxA {
+						maxA = a
+					}
+				}
+			}
+			if maxA > 20 {
+				// Alpha-composite bright white glyph over dark-navy halo
+				fa := float64(cur.A) / 255.0
+				ba := float64(maxA) / 255.0 * 0.88
+				outA := fa + ba*(1.0-fa)
+				if outA > 0.01 {
+					r := (255.0*fa + 24.0*ba*(1.0-fa)) / outA
+					g := (255.0*fa + 34.0*ba*(1.0-fa)) / outA
+					b := (255.0*fa + 47.0*ba*(1.0-fa)) / outA
+					universalImg.SetNRGBA(x, y, color.NRGBA{
+						R: uint8(math.Round(r)),
+						G: uint8(math.Round(g)),
+						B: uint8(math.Round(b)),
+						A: uint8(math.Round(outA * 255.0)),
+					})
+				}
+			}
+		}
+	}
+
 	// Save 512x512 master transparent PNGs
 	light512 := resizeArea(lightImg, 512, 512)
 	dark512 := resizeArea(darkImg, 512, 512)
 	mustSavePNG(filepath.Join("assets", "logo.png"), light512)
 	mustSavePNG(filepath.Join("assets", "logo-dark.png"), dark512)
 
-	//Also save 128x128 preview & embeddable icons
+	// Also save 128x128 embeddable icons
 	mustSavePNG(filepath.Join("assets", "logo-128.png"), resizeArea(lightImg, 128, 128))
 	mustSavePNG(filepath.Join("assets", "logo-dark-128.png"), resizeArea(darkImg, 128, 128))
 
 	// Generate multi-resolution Windows ICO files
 	icoSizes := []int{16, 20, 24, 32, 48, 64, 128, 256}
-	appIcoBytes := buildICO(lightImg, icoSizes)
+	appIcoBytes := buildICO(universalImg, icoSizes)
+	appDarkIcoBytes := buildICO(darkImg, icoSizes)
+	appLightIcoBytes := buildICO(lightImg, icoSizes)
 	trayLightIcoBytes := buildICO(lightImg, []int{16, 20, 24, 32, 48, 64})
 	trayDarkIcoBytes := buildICO(darkImg, []int{16, 20, 24, 32, 48, 64})
 
 	mustWriteFile(filepath.Join("assets", "app.ico"), appIcoBytes)
+	mustWriteFile(filepath.Join("assets", "app-dark.ico"), appDarkIcoBytes)
+	mustWriteFile(filepath.Join("assets", "app-light.ico"), appLightIcoBytes)
 	mustWriteFile(filepath.Join("assets", "tray-light.ico"), trayLightIcoBytes)
 	mustWriteFile(filepath.Join("assets", "tray-dark.ico"), trayDarkIcoBytes)
 
@@ -229,7 +287,7 @@ func main() {
 		orig string
 	}{
 		{"cmd/app", "AI Models Usage Monitor", "AIModelsUsageMonitor.exe"},
-		{"cmd/installer", "AI Models Usage Monitor Setup", "AI Models Usage Monitor_v0.2-windows-x64.exe"},
+		{"cmd/installer", "AI Models Usage Monitor Setup", "AI Models Usage Monitor_v0.3-windows-x64.exe"},
 		{"cmd/uninstaller", "AI Models Usage Monitor Uninstaller", "unins000.exe"},
 	}
 
@@ -237,7 +295,7 @@ func main() {
 		if err := os.MkdirAll(t.dir, 0755); err != nil {
 			panic(err)
 		}
-		syso := buildWindowsSyso(lightImg, icoSizes, t.desc, t.orig)
+		syso := buildWindowsSyso(universalImg, icoSizes, t.desc, t.orig)
 		mustWriteFile(filepath.Join(t.dir, "rsrc_windows_amd64.syso"), syso)
 	}
 
@@ -487,7 +545,7 @@ func buildWindowsSyso(master *image.NRGBA, sizes []int, fileDesc, origFilename s
 
 	manifestXML := []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity version="0.2.0.0" processorArchitecture="amd64" name="AIModelsUsageMonitor" type="win32"/>
+  <assemblyIdentity version="0.3.0.0" processorArchitecture="amd64" name="AIModelsUsageMonitor" type="win32"/>
   <description>AI Models Usage Monitor</description>
   <dependency>
     <dependentAssembly>
@@ -746,9 +804,9 @@ func buildVersionResource(fileDesc, origFilename string) []byte {
 	var ffi bytes.Buffer
 	binary.Write(&ffi, binary.LittleEndian, uint32(0xFEEF04BD)) // dwSignature
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00010000)) // dwStrucVersion
-	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000002)) // dwFileVersionMS = 0.2
+	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000003)) // dwFileVersionMS = 0.3
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000000)) // dwFileVersionLS = 0.0
-	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000002)) // dwProductVersionMS = 0.2
+	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000003)) // dwProductVersionMS = 0.3
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x00000000)) // dwProductVersionLS = 0.0
 	binary.Write(&ffi, binary.LittleEndian, uint32(0x3F))       // dwFileFlagsMask
 	binary.Write(&ffi, binary.LittleEndian, uint32(0))          // dwFileFlags
@@ -761,12 +819,12 @@ func buildVersionResource(fileDesc, origFilename string) []byte {
 	kv := [][2]string{
 		{"CompanyName", "biner6-coder"},
 		{"FileDescription", fileDesc},
-		{"FileVersion", "0.2.0.0"},
+		{"FileVersion", "0.3.0.0"},
 		{"InternalName", "AIModelsUsageMonitor"},
 		{"LegalCopyright", "Copyright (c) 2026 biner6-coder"},
 		{"OriginalFilename", origFilename},
 		{"ProductName", "AI Models Usage Monitor"},
-		{"ProductVersion", "0.2.0"},
+		{"ProductVersion", "0.3.0"},
 	}
 	var strNodes [][]byte
 	for _, pair := range kv {

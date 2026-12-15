@@ -141,6 +141,9 @@ const (
 	WM_SIZE          = 0x0005
 	WM_ACTIVATE      = 0x0006
 	WM_SETFONT       = 0x0030
+	WM_SETICON       = 0x0080
+	ICON_SMALL       = 0
+	ICON_BIG         = 1
 	WM_GETMINMAXINFO = 0x0024
 	WM_PAINT         = 0x000F
 	WM_CLOSE         = 0x0010

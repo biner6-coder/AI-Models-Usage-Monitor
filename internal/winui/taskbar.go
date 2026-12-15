@@ -34,12 +34,16 @@ type AppController struct {
 	Flyout      *FlyoutWindow
 	Settings    *SettingsWindow
 	History     *HistoryWindow
+	Wizard      *OnboardingWindow
 
-	iconApp       uintptr
-	iconTrayLight uintptr
-	iconTrayDark  uintptr
-	logoLightBmp  *GdipBitmap
-	logoDarkBmp   *GdipBitmap
+	iconAppDarkBig    uintptr
+	iconAppDarkSmall  uintptr
+	iconAppLightBig   uintptr
+	iconAppLightSmall uintptr
+	iconTrayLight     uintptr
+	iconTrayDark      uintptr
+	logoLightBmp      *GdipBitmap
+	logoDarkBmp       *GdipBitmap
 
 	trayAdded        bool
 	lastTaskbarLight bool
@@ -51,27 +55,130 @@ type AppController struct {
 
 var globalApp *AppController
 
+// Package-level single-allocation EnumWindows callback to prevent Go's 2000-slot Win32 callback table exhaustion crash!
+type adjacentScanState struct {
+	app        *AppController
+	trayRect   RECT
+	bestLeft   int32
+	found      bool
+}
+
+var (
+	adjScanState         adjacentScanState
+	enumAdjacentCallback = syscall.NewCallback(enumAdjacentWndProc)
+)
+
+func enumAdjacentWndProc(hwnd uintptr, lParam uintptr) uintptr {
+	st := &adjScanState
+	a := st.app
+	if a == nil || hwnd == 0 || hwnd == a.TaskbarHwnd || hwnd == a.TooltipHwnd {
+		return 1
+	}
+	vis, _, _ := procIsWindowVisible.Call(hwnd)
+	if vis == 0 {
+		return 1
+	}
+	var rc RECT
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	w := rc.Right - rc.Left
+	h := rc.Bottom - rc.Top
+	trayH := st.trayRect.Bottom - st.trayRect.Top
+	if w <= 15 || w > 900 || h <= 10 || h > trayH+16 {
+		return 1
+	}
+	overlapTop := rc.Top
+	if st.trayRect.Top > overlapTop {
+		overlapTop = st.trayRect.Top
+	}
+	overlapBot := rc.Bottom
+	if st.trayRect.Bottom < overlapBot {
+		overlapBot = st.trayRect.Bottom
+	}
+	if overlapBot-overlapTop < trayH/2 {
+		return 1
+	}
+
+	cls := strings.ToLower(WindowClassName(hwnd))
+	title := strings.ToLower(WindowTitle(hwnd))
+	isNeighbor := strings.Contains(cls, "trafficmonitor") || strings.Contains(title, "trafficmonitor")
+	if !isNeighbor {
+		exe := ProcessExeBaseName(hwnd)
+		isNeighbor = strings.Contains(exe, "trafficmonitor")
+	}
+	if isNeighbor && rc.Left > st.trayRect.Left+80 && rc.Left <= st.bestLeft+8 {
+		if rc.Left < st.bestLeft {
+			st.bestLeft = rc.Left
+		}
+		st.found = true
+	}
+	return 1
+}
+
+func (a *AppController) CurrentAppIconBig() uintptr {
+	if IsSystemTaskbarLight() {
+		if a.iconAppLightBig != 0 {
+			return a.iconAppLightBig
+		}
+	}
+	if a.iconAppDarkBig != 0 {
+		return a.iconAppDarkBig
+	}
+	return a.iconAppLightBig
+}
+
+func (a *AppController) CurrentAppIconSmall() uintptr {
+	if IsSystemTaskbarLight() {
+		if a.iconAppLightSmall != 0 {
+			return a.iconAppLightSmall
+		}
+	}
+	if a.iconAppDarkSmall != 0 {
+		return a.iconAppDarkSmall
+	}
+	return a.iconAppLightSmall
+}
+
+func (a *AppController) ApplyWindowIcon(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	if big := a.CurrentAppIconBig(); big != 0 {
+		procSendMessageW.Call(hwnd, WM_SETICON, ICON_BIG, big)
+	}
+	if sm := a.CurrentAppIconSmall(); sm != 0 {
+		procSendMessageW.Call(hwnd, WM_SETICON, ICON_SMALL, sm)
+	}
+}
+
 func RunApp(service *core.MonitorService) error {
 	InitGDIPlus()
 	defer ShutdownGDIPlus()
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	trayPx := int(float64(GetWindowDPI(0)) / 96.0 * 16.0)
+	dpi := GetWindowDPI(0)
+	trayPx := int(math.Round(float64(dpi) / 96.0 * 16.0))
 	if trayPx < 16 {
 		trayPx = 16
 	}
 	if trayPx > 32 {
 		trayPx = 32
 	}
+	bigPx := int(math.Round(float64(dpi) / 96.0 * 32.0))
+	if bigPx < 32 {
+		bigPx = 32
+	}
 
 	app := &AppController{
-		Service:       service,
-		HInstance:     hInst,
-		iconApp:       CreateHIconFromICO(assets.AppICO, 32),
-		iconTrayLight: CreateHIconFromICO(assets.TrayLightICO, trayPx),
-		iconTrayDark:  CreateHIconFromICO(assets.TrayDarkICO, trayPx),
-		logoLightBmp:  LoadPNGToGdipBitmap(assets.Logo128PNG),
-		logoDarkBmp:   LoadPNGToGdipBitmap(assets.LogoDark128PNG),
+		Service:           service,
+		HInstance:         hInst,
+		iconAppDarkBig:    CreateHIconFromICO(assets.AppDarkICO, bigPx),
+		iconAppDarkSmall:  CreateHIconFromICO(assets.AppDarkICO, trayPx),
+		iconAppLightBig:   CreateHIconFromICO(assets.AppLightICO, bigPx),
+		iconAppLightSmall: CreateHIconFromICO(assets.AppLightICO, trayPx),
+		iconTrayLight:     CreateHIconFromICO(assets.TrayLightICO, trayPx),
+		iconTrayDark:      CreateHIconFromICO(assets.TrayDarkICO, trayPx),
+		logoLightBmp:      LoadPNGToGdipBitmap(assets.Logo128PNG),
+		logoDarkBmp:       LoadPNGToGdipBitmap(assets.LogoDark128PNG),
 	}
 	globalApp = app
 
@@ -85,6 +192,7 @@ func RunApp(service *core.MonitorService) error {
 	app.Flyout = NewFlyoutWindow(app)
 	app.Settings = NewSettingsWindow(app)
 	app.History = NewHistoryWindow(app)
+	app.Wizard = NewOnboardingWindow(app)
 
 	app.addOrUpdateTrayIcon(true)
 	defer app.removeTrayIcon()
@@ -100,6 +208,11 @@ func RunApp(service *core.MonitorService) error {
 	})
 
 	app.renderAndDockTaskbar()
+
+	// Launch First-Run Onboarding Wizard automatically on first install/launch
+	if !service.Config.Get().OnboardingCompleted && app.Wizard != nil {
+		app.Wizard.Show()
+	}
 
 	procSetTimer.Call(app.TaskbarHwnd, timerTaskbarWatch, 450, 0)
 	app.curPollSec = service.Config.Get().RefreshIntervalSec
@@ -138,10 +251,10 @@ func (a *AppController) initTaskbarAndTooltipWindows() error {
 		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
 		LpfnWndProc:   syscall.NewCallback(taskbarWndProc),
 		HInstance:     a.HInstance,
-		HIcon:         a.iconApp,
+		HIcon:         a.CurrentAppIconBig(),
 		HCursor:       cursor,
 		LpszClassName: clsName,
-		HIconSm:       a.iconApp,
+		HIconSm:       a.CurrentAppIconSmall(),
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
@@ -199,7 +312,8 @@ func taskbarWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if wParam == timerTaskbarWatch {
 			a.watchTaskbarAndTheme()
 		} else if wParam == timerQuotaPoll {
-			a.Service.RefreshAll(false)
+			// Run quota polling asynchronously so UI never lags!
+			a.Service.RefreshAsync(false)
 		}
 		return 0
 
@@ -220,10 +334,14 @@ func taskbarWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if a.History != nil && a.History.IsVisible() {
 			a.History.Invalidate()
 		}
+		if a.Wizard != nil && a.Wizard.IsVisible() {
+			a.Wizard.Invalidate()
+		}
 		return 0
 
 	case WM_SETTINGCHANGE, WM_DPICHANGED:
 		a.addOrUpdateTrayIcon(false)
+		a.refreshAllWindowIcons()
 		a.renderAndDockTaskbar()
 		return 0
 
@@ -285,6 +403,18 @@ func taskbarWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return r
 }
 
+func (a *AppController) refreshAllWindowIcons() {
+	if a.Settings != nil && a.Settings.Hwnd != 0 {
+		a.ApplyWindowIcon(a.Settings.Hwnd)
+	}
+	if a.History != nil && a.History.Hwnd != 0 {
+		a.ApplyWindowIcon(a.History.Hwnd)
+	}
+	if a.Wizard != nil && a.Wizard.Hwnd != 0 {
+		a.ApplyWindowIcon(a.Wizard.Hwnd)
+	}
+}
+
 func tooltipWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 	return r
@@ -298,7 +428,7 @@ func (a *AppController) addOrUpdateTrayIcon(forceAdd bool) {
 		icon = a.iconTrayLight
 	}
 	if icon == 0 {
-		icon = a.iconApp
+		icon = a.CurrentAppIconSmall()
 	}
 
 	cfg := a.Service.Config.Get()
@@ -357,6 +487,7 @@ func (a *AppController) watchTaskbarAndTheme() {
 	isLight := IsSystemTaskbarLight()
 	if isLight != a.lastTaskbarLight {
 		a.addOrUpdateTrayIcon(false)
+		a.refreshAllWindowIcons()
 	}
 	a.renderAndDockTaskbar()
 }
@@ -368,7 +499,8 @@ func (a *AppController) isFullscreenAppCoveringTaskbar(hwndTray uintptr) bool {
 	}
 	if (a.Flyout != nil && fg == a.Flyout.Hwnd) ||
 		(a.Settings != nil && fg == a.Settings.Hwnd) ||
-		(a.History != nil && fg == a.History.Hwnd) {
+		(a.History != nil && fg == a.History.Hwnd) ||
+		(a.Wizard != nil && fg == a.Wizard.Hwnd) {
 		return false
 	}
 	cls := WindowClassName(fg)
@@ -394,79 +526,43 @@ func (a *AppController) isFullscreenAppCoveringTaskbar(hwndTray uintptr) bool {
 		fgRect.Bottom >= mi.RcMonitor.Bottom
 }
 
-// findAdjacentWidgetLeftEdge silently detects adjacent taskbar monitor overlays so they never overlap.
 func (a *AppController) findAdjacentWidgetLeftEdge(hwndTray uintptr, trayRect RECT, notifyLeft int32) (int32, bool) {
-	bestLeft := notifyLeft
-	found := false
-
-	checkCandidate := func(hwnd uintptr) {
-		if hwnd == 0 || hwnd == a.TaskbarHwnd || hwnd == a.TooltipHwnd {
-			return
-		}
-		vis, _, _ := procIsWindowVisible.Call(hwnd)
-		if vis == 0 {
-			return
-		}
-		var rc RECT
-		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
-		w := rc.Right - rc.Left
-		h := rc.Bottom - rc.Top
-		trayH := trayRect.Bottom - trayRect.Top
-		if w <= 15 || w > 900 || h <= 10 || h > trayH+16 {
-			return
-		}
-		overlapTop := rc.Top
-		if trayRect.Top > overlapTop {
-			overlapTop = trayRect.Top
-		}
-		overlapBot := rc.Bottom
-		if trayRect.Bottom < overlapBot {
-			overlapBot = trayRect.Bottom
-		}
-		if overlapBot-overlapTop < trayH/2 {
-			return
-		}
-
-		cls := strings.ToLower(WindowClassName(hwnd))
-		title := strings.ToLower(WindowTitle(hwnd))
-		isNeighbor := strings.Contains(cls, "trafficmonitor") || strings.Contains(title, "trafficmonitor")
-		if !isNeighbor {
-			exe := ProcessExeBaseName(hwnd)
-			isNeighbor = strings.Contains(exe, "trafficmonitor")
-		}
-		if isNeighbor && rc.Left > trayRect.Left+80 && rc.Left <= bestLeft+8 {
-			if rc.Left < bestLeft {
-				bestLeft = rc.Left
-			}
-			found = true
-		}
+	adjScanState = adjacentScanState{
+		app:      a,
+		trayRect: trayRect,
+		bestLeft: notifyLeft,
+		found:    false,
 	}
-
-	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
-		checkCandidate(hwnd)
-		return 1
-	})
-	procEnumChildWindows.Call(hwndTray, cb, 0)
-	procEnumWindows.Call(cb, 0)
-
-	return bestLeft, found
+	procEnumChildWindows.Call(hwndTray, enumAdjacentCallback, 0)
+	procEnumWindows.Call(enumAdjacentCallback, 0)
+	return adjScanState.bestLeft, adjScanState.found
 }
 
 type taskbarColLayout struct {
-	modelLabel  string
-	nameWidth   float32
-	nameGap     float32
-	metricsW    float32
-	row1Lbl     string
-	row1Val     string
-	row2Lbl     string
-	row2Val     string
+	modelLabel string
+	nameWidth  float32
+	nameGap    float32
+
+	// Separate aligned columns: Right-aligned Labels | Right-aligned Percentages | Left-aligned Countdown
+	labelColW float32
+	pctGap    float32
+	pctColW   float32
+	remGap    float32
+	remColW   float32
+
+	row1Lbl string
+	row1Pct string
+	row1Rem string
+	row2Lbl string
+	row2Pct string
+	row2Rem string
+
 	single      bool
+	freeRow2Txt string // Used when single metric + full countdown sentence on row 2
+	freeRow2W   float32
 	totalWidth  float32
 }
 
-// enhanceTaskbarGlyphCrispness applies perceptual sRGB stem alpha enhancement to non-bold glyphs
-// on a per-pixel transparent DIB so taskbar text looks sharp and never washed out or blurry.
 func enhanceTaskbarGlyphCrispness(surf *MemorySurface) {
 	if surf == nil || surf.Bits == nil || surf.Width <= 0 || surf.Height <= 0 {
 		return
@@ -475,15 +571,12 @@ func enhanceTaskbarGlyphCrispness(surf *MemorySurface) {
 	pix := unsafe.Slice((*byte)(surf.Bits), count*4)
 	for off := 0; off < len(pix); off += 4 {
 		a := pix[off+3]
-		// Skip transparent background (a<=3) and subtle hover fill (a<=36) and fully opaque (a==255)
 		if a <= 36 || a == 255 {
 			continue
 		}
 		b0, g0, r0 := float64(pix[off+0]), float64(pix[off+1]), float64(pix[off+2])
 		a0 := float64(a)
-		// Un-premultiply original color
 		ur, ug, ub := r0/a0, g0/a0, b0/a0
-		// Boost mid-tone stem opacity with gamma 0.72
 		normA := a0 / 255.0
 		newA := math.Pow(normA, 0.72) * 255.0
 		if newA > 255 {
@@ -550,9 +643,7 @@ func (a *AppController) renderAndDockTaskbar() {
 	if ptSize < 8.0 {
 		ptSize = 10.5
 	}
-	// Convert typographic points (pt) to physical pixels: px = pt * DPI / 72
 	fontSizePx := float32(math.Round(ptSize * float64(dpi) / 72.0))
-	// Clamp so two rows never clip inside very short taskbars
 	maxTwoRowPx := float32(trayH)/2.0 - 2.0
 	if cfg.ShowWeekly && cfg.ShowFiveHours && fontSizePx > maxTwoRowPx && maxTwoRowPx >= 10 {
 		fontSizePx = float32(math.Floor(float64(maxTwoRowPx)))
@@ -569,89 +660,100 @@ func (a *AppController) renderAndDockTaskbar() {
 		if showModelName && strings.TrimSpace(s.ShortLabel) != "" {
 			col.modelLabel = strings.TrimSpace(s.ShortLabel)
 			col.nameWidth = float32(math.Ceil(float64(mc.MeasureTextWidthFont(col.modelLabel, fontFamily, fontSizePx, false))))
-			col.nameGap = float32(math.Round(float64(7 * scale)))
+			col.nameGap = float32(math.Round(float64(8 * scale)))
 		}
 
-		wVal := fmt.Sprintf("%.0f%%", s.WeeklyPct)
-		fVal := fmt.Sprintf("%.0f%%", s.FiveHourPct)
-		wRemCompact := core.FormatBucketRefreshCompact(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
-		fRemCompact := core.FormatBucketRefreshCompact(cfg.Language, s.FiveHourHasReset, s.FiveHourRemaining)
+		wPct := fmt.Sprintf("%.0f%%", s.WeeklyPct)
+		fPct := fmt.Sprintf("%.0f%%", s.FiveHourPct)
+		wRem := core.FormatBucketRefreshCompact(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
+		fRem := core.FormatBucketRefreshCompact(cfg.Language, s.FiveHourHasReset, s.FiveHourRemaining)
 		if !s.Synced {
-			// 未连接真实数据源时绝不显示虚假数值
-			wVal, fVal = "--", "--"
-			wRemCompact, fRemCompact = "", ""
-		}
-
-		if cfg.ShowRefreshTime && cfg.ShowWeekly && cfg.ShowFiveHours {
-			if wRemCompact != "" {
-				wVal = fmt.Sprintf("%.0f%% (%s)", s.WeeklyPct, wRemCompact)
-			}
-			if fRemCompact != "" {
-				fVal = fmt.Sprintf("%.0f%% (%s)", s.FiveHourPct, fRemCompact)
-			}
+			wPct, fPct = "--%", "--%"
+			wRem, fRem = "", ""
 		}
 
 		switch {
 		case cfg.ShowWeekly && cfg.ShowFiveHours:
 			col.row1Lbl = lblWeekly
-			col.row1Val = wVal
+			col.row1Pct = wPct
 			col.row2Lbl = lblFiveHr
-			col.row2Val = fVal
+			col.row2Pct = fPct
+			if cfg.ShowRefreshTime {
+				if wRem != "" {
+					col.row1Rem = "(" + wRem + ")"
+				}
+				if fRem != "" {
+					col.row2Rem = "(" + fRem + ")"
+				}
+			}
 		case cfg.ShowWeekly && cfg.ShowRefreshTime:
 			col.row1Lbl = lblWeekly
-			col.row1Val = fmt.Sprintf("%.0f%%", s.WeeklyPct)
-			col.row2Lbl = core.FormatBucketRefreshSentence(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
-			if cfg.Language != core.LangEnUS && wRemCompact != "" {
-				col.row2Lbl = "↻ " + wRemCompact
+			col.row1Pct = wPct
+			col.freeRow2Txt = core.FormatBucketRefreshSentence(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
+			if !s.Synced {
+				col.freeRow2Txt = core.NotConnectedText(cfg.Language)
+			} else if cfg.Language != core.LangEnUS && wRem != "" {
+				col.freeRow2Txt = "↻ " + wRem
 			}
 		case cfg.ShowFiveHours && cfg.ShowRefreshTime:
 			col.row1Lbl = lblFiveHr
-			col.row1Val = fmt.Sprintf("%.0f%%", s.FiveHourPct)
-			col.row2Lbl = core.FormatBucketRefreshSentence(cfg.Language, s.FiveHourHasReset, s.FiveHourRemaining)
-			if cfg.Language != core.LangEnUS && fRemCompact != "" {
-				col.row2Lbl = "↻ " + fRemCompact
+			col.row1Pct = fPct
+			col.freeRow2Txt = core.FormatBucketRefreshSentence(cfg.Language, s.FiveHourHasReset, s.FiveHourRemaining)
+			if !s.Synced {
+				col.freeRow2Txt = core.NotConnectedText(cfg.Language)
+			} else if cfg.Language != core.LangEnUS && fRem != "" {
+				col.freeRow2Txt = "↻ " + fRem
 			}
 		case cfg.ShowWeekly:
 			col.single = true
 			col.row1Lbl = lblWeekly
-			col.row1Val = wVal
+			col.row1Pct = wPct
 		case cfg.ShowFiveHours:
 			col.single = true
 			col.row1Lbl = lblFiveHr
-			col.row1Val = fVal
-		default: // Only ShowRefreshTime checked -> prefer active 5-hour reset if present, else weekly
+			col.row1Pct = fPct
+		default:
 			col.single = true
-			if s.FiveHourHasReset && s.FiveHourRemaining > 0 {
+			if !s.Synced {
+				col.row1Lbl = core.NotConnectedText(cfg.Language)
+			} else if s.FiveHourHasReset && s.FiveHourRemaining > 0 {
 				col.row1Lbl = core.FormatBucketRefreshSentence(cfg.Language, true, s.FiveHourRemaining)
 			} else {
 				col.row1Lbl = core.FormatBucketRefreshSentence(cfg.Language, s.WeeklyHasReset, s.WeeklyRemaining)
 			}
 		}
 
-		// Non-bold measurement (bold = false everywhere on taskbar per user request!)
-		lblW1 := mc.MeasureTextWidthFont(col.row1Lbl, fontFamily, fontSizePx, false)
-		valW1 := mc.MeasureTextWidthFont(col.row1Val, fontFamily, fontSizePx, false)
-		row1W := lblW1 + valW1
-		if col.row1Val != "" {
-			row1W += float32(math.Round(float64(10 * scale)))
+		// Measure dedicated aligned columns:
+		// 1) Label column (right-aligned so 'y' in Weekly and 's' in 5 Hours align vertically)
+		lw1 := mc.MeasureTextWidthFont(col.row1Lbl, fontFamily, fontSizePx, false)
+		lw2 := mc.MeasureTextWidthFont(col.row2Lbl, fontFamily, fontSizePx, false)
+		col.labelColW = float32(math.Ceil(math.Max(float64(lw1), float64(lw2))))
+
+		// 2) Percentage column (right-aligned so '%' signs align vertically!)
+		pw1 := mc.MeasureTextWidthFont(col.row1Pct, fontFamily, fontSizePx, false)
+		pw2 := mc.MeasureTextWidthFont(col.row2Pct, fontFamily, fontSizePx, false)
+		col.pctColW = float32(math.Ceil(math.Max(float64(pw1), float64(pw2))))
+		if col.pctColW > 0 {
+			col.pctGap = float32(math.Round(float64(8 * scale)))
 		}
 
-		row2W := float32(0)
-		if !col.single {
-			lblW2 := mc.MeasureTextWidthFont(col.row2Lbl, fontFamily, fontSizePx, false)
-			valW2 := mc.MeasureTextWidthFont(col.row2Val, fontFamily, fontSizePx, false)
-			row2W = lblW2 + valW2
-			if col.row2Val != "" {
-				row2W += float32(math.Round(float64(10 * scale)))
+		// 3) Optional Refresh Countdown column (left-aligned right after '%')
+		rw1 := mc.MeasureTextWidthFont(col.row1Rem, fontFamily, fontSizePx, false)
+		rw2 := mc.MeasureTextWidthFont(col.row2Rem, fontFamily, fontSizePx, false)
+		col.remColW = float32(math.Ceil(math.Max(float64(rw1), float64(rw2))))
+		if col.remColW > 0 {
+			col.remGap = float32(math.Round(float64(5 * scale)))
+		}
+
+		metricsW := col.labelColW + col.pctGap + col.pctColW + col.remGap + col.remColW
+		if col.freeRow2Txt != "" {
+			col.freeRow2W = float32(math.Ceil(float64(mc.MeasureTextWidthFont(col.freeRow2Txt, fontFamily, fontSizePx, false))))
+			if col.freeRow2W > metricsW {
+				metricsW = col.freeRow2W
 			}
 		}
 
-		col.metricsW = float32(math.Ceil(math.Max(float64(row1W), float64(row2W))))
-		minMetricsW := float32(math.Round(float64(74 * scale)))
-		if col.row1Val != "" && col.metricsW < minMetricsW {
-			col.metricsW = minMetricsW
-		}
-		col.totalWidth = col.nameWidth + col.nameGap + col.metricsW
+		col.totalWidth = col.nameWidth + col.nameGap + metricsW
 		cols = append(cols, col)
 	}
 
@@ -706,49 +808,57 @@ func (a *AppController) renderAndDockTaskbar() {
 		cv.FillRect(0, 0, float32(winW), float32(winH), NewARGB(2, 128, 128, 128))
 	}
 
-	// Exact integer line height and vertical centering to eliminate vertical sub-pixel blur
-	lineH := float32(math.Round(math.Max(float64(fontSizePx)+3.0, float64(winH)*0.42)))
-	if lineH*2 > float32(winH)-2 {
-		lineH = float32(int(winH) / 2)
-	}
-	topStart := float32(int((float32(winH) - lineH*2) / 2.0))
-	if topStart < 0 {
-		topStart = 0
-	}
+	// Vertical midline alignment with user-adjustable line gap (cfg.TaskbarLineGapPx)
+	midY := float32(winH) / 2.0
+	rowH := float32(math.Ceil(float64(fontSizePx) * 1.18))
+	lineGap := float32(cfg.TaskbarLineGapPx) * scale
+	row1Y := float32(math.Round(float64(midY - lineGap/2.0 - rowH)))
+	row2Y := float32(math.Round(float64(midY + lineGap/2.0)))
 
 	curX := padX
 	for i, c := range cols {
 		metricX := curX
-		// 1. Draw single merged model short name vertically centered on the left
+		// 1. Single merged model name vertically centered on the left
 		if c.modelLabel != "" {
 			nameRect := RectF{X: curX, Y: 0, Width: c.nameWidth + 2, Height: float32(winH)}
 			cv.DrawTextFont(c.modelLabel, fontFamily, nameRect, fontSizePx, false, textCol, 0, 1, true)
 			metricX += c.nameWidth + c.nameGap
 		}
 
-		// 2. Draw non-bold metric rows on the right
+		pctX := metricX + c.labelColW + c.pctGap
+		remX := pctX + c.pctColW + c.remGap
+
 		if c.single {
-			r := RectF{X: metricX, Y: 0, Width: c.metricsW, Height: float32(winH)}
-			cv.DrawTextFont(c.row1Lbl, fontFamily, r, fontSizePx, false, textCol, 0, 1, true)
-			if c.row1Val != "" {
-				cv.DrawTextFont(c.row1Val, fontFamily, r, fontSizePx, false, textCol, 2, 1, true)
+			// Single row vertically centered on midline
+			lblAlign := 2
+			if c.row1Pct == "" {
+				lblAlign = 0
+			}
+			cv.DrawTextFont(c.row1Lbl, fontFamily, RectF{X: metricX, Y: 0, Width: c.labelColW + 2, Height: float32(winH)}, fontSizePx, false, textCol, lblAlign, 1, true)
+			if c.row1Pct != "" {
+				cv.DrawTextFont(c.row1Pct, fontFamily, RectF{X: pctX, Y: 0, Width: c.pctColW + 2, Height: float32(winH)}, fontSizePx, false, textCol, 2, 1, true)
 			}
 		} else {
-			r1 := RectF{X: metricX, Y: topStart, Width: c.metricsW, Height: lineH}
-			r2 := RectF{X: metricX, Y: topStart + lineH, Width: c.metricsW, Height: lineH}
-
-			cv.DrawTextFont(c.row1Lbl, fontFamily, r1, fontSizePx, false, textCol, 0, 1, true)
-			if c.row1Val != "" {
-				cv.DrawTextFont(c.row1Val, fontFamily, r1, fontSizePx, false, textCol, 2, 1, true)
+			// Row 1 (Weekly) - Label right-aligned ('y' aligned with 's'), Percentage right-aligned ('%' aligned!)
+			cv.DrawTextFont(c.row1Lbl, fontFamily, RectF{X: metricX, Y: row1Y, Width: c.labelColW + 2, Height: rowH}, fontSizePx, false, textCol, 2, 1, true)
+			if c.row1Pct != "" {
+				cv.DrawTextFont(c.row1Pct, fontFamily, RectF{X: pctX, Y: row1Y, Width: c.pctColW + 2, Height: rowH}, fontSizePx, false, textCol, 2, 1, true)
+			}
+			if c.row1Rem != "" {
+				cv.DrawTextFont(c.row1Rem, fontFamily, RectF{X: remX, Y: row1Y, Width: c.remColW + 2, Height: rowH}, fontSizePx, false, subCol, 0, 1, true)
 			}
 
-			row2Col := textCol
-			if c.row2Val == "" {
-				row2Col = subCol
-			}
-			cv.DrawTextFont(c.row2Lbl, fontFamily, r2, fontSizePx, false, row2Col, 0, 1, true)
-			if c.row2Val != "" {
-				cv.DrawTextFont(c.row2Val, fontFamily, r2, fontSizePx, false, textCol, 2, 1, true)
+			// Row 2 (5 Hours or full countdown sentence)
+			if c.freeRow2Txt != "" {
+				cv.DrawTextFont(c.freeRow2Txt, fontFamily, RectF{X: metricX, Y: row2Y, Width: c.totalWidth - (c.nameWidth + c.nameGap) + 2, Height: rowH}, fontSizePx, false, subCol, 0, 1, true)
+			} else {
+				cv.DrawTextFont(c.row2Lbl, fontFamily, RectF{X: metricX, Y: row2Y, Width: c.labelColW + 2, Height: rowH}, fontSizePx, false, textCol, 2, 1, true)
+				if c.row2Pct != "" {
+					cv.DrawTextFont(c.row2Pct, fontFamily, RectF{X: pctX, Y: row2Y, Width: c.pctColW + 2, Height: rowH}, fontSizePx, false, textCol, 2, 1, true)
+				}
+				if c.row2Rem != "" {
+					cv.DrawTextFont(c.row2Rem, fontFamily, RectF{X: remX, Y: row2Y, Width: c.remColW + 2, Height: rowH}, fontSizePx, false, subCol, 0, 1, true)
+				}
 			}
 		}
 
@@ -765,7 +875,6 @@ func (a *AppController) renderAndDockTaskbar() {
 	}
 	cv.Close()
 
-	// Apply perceptual stem alpha contrast boost so non-bold text is crystal sharp
 	enhanceTaskbarGlyphCrispness(surf)
 
 	a.curRect = RECT{Left: posX, Top: posY, Right: posX + winW, Bottom: posY + winH}
@@ -956,7 +1065,7 @@ func (a *AppController) showContextMenu() {
 	switch cmd {
 	case cmdMenuRefresh:
 		core.InvalidateAgyCache()
-		a.Service.RefreshAll(true)
+		a.Service.RefreshAsync(true)
 	case cmdMenuToggleTaskbar:
 		_ = a.Service.Config.Update(func(c *core.AppConfig) {
 			c.ShowTaskbarOverlay = !c.ShowTaskbarOverlay

@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -41,28 +42,30 @@ type activeDropdown struct {
 type SettingsWindow struct {
 	App           *AppController
 	Hwnd          uintptr
-	EditNameHwnd  uintptr
 	EditPollHwnd  uintptr
 	editFont      uintptr
 	editBgBrush   uintptr
 	lastEditDark  bool
+	lastWinDark   bool
+	lastWinLang   string
+	winThemeInit  bool
 
-	activeTab     int // 0=Models&Naming, 1=TaskbarStyle, 2=Data&Interval, 3=General&About
-	selectedIdx   int
+	activeTab     int // 0=Models, 1=TaskbarStyle, 2=Data&Interval, 3=General&About
 	calibModelIdx int
 	scrollY       float32
 
-	openDD        *activeDropdown
-	ddZones       []HitZone
-	zones         []HitZone
-	hoverID       string
+	openDD  *activeDropdown
+	ddZones []HitZone
+	zones   []HitZone
+	hoverID string
 
-	toastMsg      string
-	toastUntil    time.Time
+	toastMsg   string
+	toastUntil time.Time
 
-	updateStatus  string
-	updateURL     string
-	checkingUpd   bool
+	updMu        sync.Mutex
+	updateStatus string
+	updateURL    string
+	checkingUpd  bool
 }
 
 var globalSettings *SettingsWindow
@@ -77,10 +80,10 @@ func NewSettingsWindow(app *AppController) *SettingsWindow {
 		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
 		LpfnWndProc:   syscall.NewCallback(settingsWndProc),
 		HInstance:     app.HInstance,
-		HIcon:         app.iconApp,
+		HIcon:         app.CurrentAppIconBig(),
 		HCursor:       arrow,
 		LpszClassName: cls,
-		HIconSm:       app.iconApp,
+		HIconSm:       app.CurrentAppIconSmall(),
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	return sw
@@ -96,9 +99,8 @@ func (sw *SettingsWindow) ensureCreated() {
 	scale := float32(dpi) / 96.0
 
 	winW := int32(820 * scale)
-	winH := int32(580 * scale)
+	winH := int32(590 * scale)
 
-	// WS_OVERLAPPEDWINDOW enables mouse edge/corner drag resizing & maximize button!
 	cls := u16("AIModelsUsageMonitor_Settings")
 	hwnd, _, _ := procCreateWindowExW.Call(
 		0,
@@ -109,17 +111,9 @@ func (sw *SettingsWindow) ensureCreated() {
 		0, 0, sw.App.HInstance, 0,
 	)
 	sw.Hwnd = hwnd
+	sw.App.ApplyWindowIcon(hwnd)
 
-	// Native Win32 EDIT controls for Custom Model Display Name & Custom Auto-Fetch Interval
 	editCls := u16("EDIT")
-	sw.EditNameHwnd, _, _ = procCreateWindowExW.Call(
-		0,
-		uintptr(unsafe.Pointer(editCls)),
-		uintptr(unsafe.Pointer(u16(""))),
-		WS_CHILD|WS_BORDER|ES_AUTOHSCROLL,
-		0, 0, 160, 28,
-		hwnd, 3001, sw.App.HInstance, 0,
-	)
 	sw.EditPollHwnd, _, _ = procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(editCls)),
@@ -130,7 +124,6 @@ func (sw *SettingsWindow) ensureCreated() {
 	)
 
 	sw.updateEditFont(scale)
-	sw.loadSelectedModelNameIntoEdit()
 	sw.loadPollSecIntoEdit()
 }
 
@@ -144,21 +137,8 @@ func (sw *SettingsWindow) updateEditFont(scale float32) {
 		0, 0, 0, 1, 0, 0, 5, 0,
 		uintptr(unsafe.Pointer(u16("Microsoft YaHei UI"))),
 	)
-	if sw.EditNameHwnd != 0 {
-		procSendMessageW.Call(sw.EditNameHwnd, WM_SETFONT, sw.editFont, 1)
-	}
 	if sw.EditPollHwnd != 0 {
 		procSendMessageW.Call(sw.EditPollHwnd, WM_SETFONT, sw.editFont, 1)
-	}
-}
-
-func (sw *SettingsWindow) loadSelectedModelNameIntoEdit() {
-	if sw.EditNameHwnd == 0 {
-		return
-	}
-	cfg := sw.App.Service.Config.Get()
-	if sw.selectedIdx >= 0 && sw.selectedIdx < len(cfg.Models) {
-		procSetWindowTextW.Call(sw.EditNameHwnd, uintptr(unsafe.Pointer(u16(cfg.Models[sw.selectedIdx].ShortLabel))))
 	}
 }
 
@@ -191,27 +171,39 @@ func (sw *SettingsWindow) IsVisible() bool {
 	return v != 0
 }
 
+func (sw *SettingsWindow) syncFrameThemeAndTitle(cfg core.AppConfig) {
+	if sw.Hwnd == 0 {
+		return
+	}
+	dark := ResolveAppDarkTheme(cfg.ThemeMode)
+	if !sw.winThemeInit || sw.lastWinDark != dark {
+		ApplyWin11WindowAttributes(sw.Hwnd, dark, true)
+		sw.App.ApplyWindowIcon(sw.Hwnd)
+		sw.lastWinDark = dark
+		sw.winThemeInit = true
+	}
+	if sw.lastWinLang != cfg.Language {
+		procSetWindowTextW.Call(sw.Hwnd, uintptr(unsafe.Pointer(u16(core.T(cfg.Language).SettingsTitle))))
+		sw.lastWinLang = cfg.Language
+	}
+}
+
 func (sw *SettingsWindow) Show() {
 	sw.ensureCreated()
 	if sw.Hwnd == 0 {
 		return
 	}
 	cfg := sw.App.Service.Config.Get()
-	dark := ResolveAppDarkTheme(cfg.ThemeMode)
-	ApplyWin11WindowAttributes(sw.Hwnd, dark, true)
-	procSetWindowTextW.Call(sw.Hwnd, uintptr(unsafe.Pointer(u16(core.T(cfg.Language).SettingsTitle))))
-	sw.loadSelectedModelNameIntoEdit()
+	sw.syncFrameThemeAndTitle(cfg)
 	sw.loadPollSecIntoEdit()
 	procShowWindow.Call(sw.Hwnd, SW_RESTORE)
 	procSetForegroundWindow.Call(sw.Hwnd)
-	sw.Invalidate()
+	procInvalidateRect.Call(sw.Hwnd, 0, 0)
 }
 
 func (sw *SettingsWindow) Invalidate() {
 	if sw.Hwnd != 0 {
-		cfg := sw.App.Service.Config.Get()
-		ApplyWin11WindowAttributes(sw.Hwnd, ResolveAppDarkTheme(cfg.ThemeMode), true)
-		procSetWindowTextW.Call(sw.Hwnd, uintptr(unsafe.Pointer(u16(core.T(cfg.Language).SettingsTitle))))
+		sw.syncFrameThemeAndTitle(sw.App.Service.Config.Get())
 		procInvalidateRect.Call(sw.Hwnd, 0, 0)
 	}
 }
@@ -265,7 +257,6 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 			sw.lastEditDark = dark
 			if dark {
-				// COLORREF 0x00BBGGRR for RGB(20, 23, 29)
 				sw.editBgBrush, _, _ = procCreateSolidBrush.Call(0x001D1714)
 			} else {
 				sw.editBgBrush, _, _ = procCreateSolidBrush.Call(0x00FFFFFF)
@@ -281,7 +272,7 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return sw.editBgBrush
 
 	case WM_UPDATE_DONE:
-		sw.Invalidate()
+		procInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 
 	case WM_CLOSE:
@@ -290,7 +281,6 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case WM_SETCURSOR:
-		// 非客户区边框（拉伸箭头）交给系统默认处理，客户区悬停按钮时显示手型光标
 		if (lParam&0xFFFF) == 1 && sw.hoverID != "" {
 			hand, _, _ := procLoadCursorW.Call(0, IDC_HAND)
 			procSetCursor.Call(hand)
@@ -303,7 +293,6 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		mx := float32(int16(lParam & 0xFFFF))
 		my := float32(int16((lParam >> 16) & 0xFFFF))
 		newHover := ""
-		// Check open dropdown items first
 		for _, z := range sw.ddZones {
 			if z.Contains(mx, my) {
 				newHover = z.ID
@@ -317,10 +306,6 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 					break
 				}
 			}
-		}
-		if newHover != "" {
-			hand, _, _ := procLoadCursorW.Call(0, IDC_HAND)
-			procSetCursor.Call(hand)
 		}
 		if newHover != sw.hoverID {
 			sw.hoverID = newHover
@@ -364,8 +349,8 @@ func settingsWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 
 func (sw *SettingsWindow) showSavedToast(msg string) {
 	sw.toastMsg = msg
-	sw.toastUntil = time.Now().Add(2600 * time.Millisecond)
-	sw.Invalidate()
+	sw.toastUntil = time.Now().Add(2400 * time.Millisecond)
+	procInvalidateRect.Call(sw.Hwnd, 0, 0)
 }
 
 func (sw *SettingsWindow) paint(hdc uintptr) {
@@ -384,6 +369,7 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 	dark := ResolveAppDarkTheme(cfg.ThemeMode)
 	pal := GetPalette(dark)
 	txt := core.T(cfg.Language)
+	t3 := core.T3(cfg.Language)
 	scale := float32(GetWindowDPI(sw.Hwnd)) / 96.0
 
 	cv := NewCanvas(surf.HDC, false)
@@ -391,11 +377,9 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 	sw.zones = sw.zones[:0]
 	sw.ddZones = sw.ddZones[:0]
 
-	// Hide child EDIT controls by default; individual tabs position & show only when active and no dropdown covers them
-	showNameEdit := false
 	showPollEdit := false
 
-	// Left Navigation Sidebar
+	// Left Sidebar
 	sideW := float32(205) * scale
 	cv.FillRect(0, 0, sideW, float32(h), pal.BgCard)
 	cv.DrawLine(sideW, 0, sideW, float32(h), 1, pal.Border)
@@ -408,7 +392,7 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 	cv.DrawText("AI Usage Monitor", RectF{X: 56 * scale, Y: 16 * scale, Width: sideW - 64*scale, Height: 20 * scale}, 13*scale, true, pal.TextPrimary, 0, 1, true)
 	cv.DrawText("v"+core.AppVersion+" · Win10/11", RectF{X: 56 * scale, Y: 34 * scale, Width: sideW - 64*scale, Height: 16 * scale}, 10.5*scale, false, pal.TextMuted, 0, 1, true)
 
-	tabs := []string{txt.TabModels, txt.TabTaskbar, txt.TabCalibration, txt.TabGeneral}
+	tabs := []string{t3.ModelsTabTitle, txt.TabTaskbar, txt.TabCalibration, txt.TabGeneral}
 	for i, label := range tabs {
 		idx := i
 		ty := (72 + float32(i)*44) * scale
@@ -431,9 +415,8 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 				sw.activeTab = idx
 				sw.scrollY = 0
 				sw.openDD = nil
-				sw.loadSelectedModelNameIntoEdit()
 				sw.loadPollSecIntoEdit()
-				sw.Invalidate()
+				procInvalidateRect.Call(sw.Hwnd, 0, 0)
 			},
 		})
 	}
@@ -445,25 +428,17 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 
 	switch sw.activeTab {
 	case 0:
-		showNameEdit = sw.paintTabModels(cv, cx, cy, cw, botY, scale, cfg, txt, pal)
+		sw.paintTabModels(cv, cx, cy, cw, scale, cfg, txt, t3, pal)
 	case 1:
-		sw.paintTabTaskbar(cv, cx, cy, cw, scale, cfg, txt, pal)
+		sw.paintTabTaskbar(cv, cx, cy, cw, scale, cfg, txt, t3, pal)
 	case 2:
 		showPollEdit = sw.paintTabCalibration(cv, cx, cy, cw, botY, scale, cfg, txt, pal)
 	case 3:
-		sw.paintTabGeneral(cv, cx, cy, cw, scale, cfg, txt, pal)
+		sw.paintTabGeneral(cv, cx, cy, cw, scale, cfg, txt, t3, pal)
 	}
 
 	if sw.openDD != nil {
-		showNameEdit = false
 		showPollEdit = false
-	}
-	if sw.EditNameHwnd != 0 {
-		if showNameEdit {
-			procShowWindow.Call(sw.EditNameHwnd, SW_SHOW)
-		} else {
-			procShowWindow.Call(sw.EditNameHwnd, SW_HIDE)
-		}
 	}
 	if sw.EditPollHwnd != 0 {
 		if showPollEdit {
@@ -473,7 +448,7 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 		}
 	}
 
-	// Bottom Footer Bar (masks scrolled content cleanly)
+	// Bottom Bar
 	cv.FillRect(sideW+1, botY, float32(w)-sideW, float32(h)-botY, pal.BgWindow)
 	cv.DrawLine(sideW, botY, float32(w), botY, 1, pal.Border)
 	if time.Now().Before(sw.toastUntil) && sw.toastMsg != "" {
@@ -491,41 +466,23 @@ func (sw *SettingsWindow) paint(hdc uintptr) {
 		ID:     "btn_save",
 		Bounds: saveR,
 		OnClick: func() {
-			sw.applyPendingEdits(txt)
+			if sw.activeTab == 2 && sw.EditPollHwnd != 0 {
+				if sec, err := strconv.Atoi(getEditText(sw.EditPollHwnd)); err == nil && sec >= 5 && sec <= 3600 {
+					_ = sw.App.Service.Config.Update(func(c *core.AppConfig) { c.RefreshIntervalSec = sec })
+				}
+			}
 			core.InvalidateAgyCache()
-			sw.App.Service.RefreshAll(false)
+			sw.App.Service.RefreshAsync(false)
 			sw.showSavedToast(txt.SavedToast)
 		},
 	})
 
-	// Paint open popup dropdown overlay on top of everything
 	if sw.openDD != nil {
 		sw.paintDropdownOverlay(cv, float32(h), scale, pal)
 	}
 
 	cv.Close()
 	BitBltSurface(hdc, surf)
-}
-
-func (sw *SettingsWindow) applyPendingEdits(txt core.Texts) {
-	if sw.activeTab == 0 && sw.EditNameHwnd != 0 {
-		newName := getEditText(sw.EditNameHwnd)
-		if newName != "" {
-			sel := sw.selectedIdx
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				if sel >= 0 && sel < len(c.Models) {
-					c.Models[sel].ShortLabel = newName
-				}
-			})
-		}
-	}
-	if sw.activeTab == 2 && sw.EditPollHwnd != 0 {
-		if sec, err := strconv.Atoi(getEditText(sw.EditPollHwnd)); err == nil && sec >= 5 && sec <= 3600 {
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				c.RefreshIntervalSec = sec
-			})
-		}
-	}
 }
 
 func (sw *SettingsWindow) drawDropdownSelect(cv *Canvas, id, label, currentVal string, options []DropdownOption, x, y, w, boxW, scale float32, pal ThemePalette, onSelect func(string)) float32 {
@@ -575,7 +532,7 @@ func (sw *SettingsWindow) drawDropdownSelect(cv *Canvas, id, label, currentVal s
 				Selected: currentVal,
 				OnSelect: onSelect,
 			}
-			sw.Invalidate()
+			procInvalidateRect.Call(sw.Hwnd, 0, 0)
 		},
 	})
 	return y + rowH + 6*scale
@@ -595,7 +552,6 @@ func (sw *SettingsWindow) paintDropdownOverlay(cv *Canvas, winH, scale float32, 
 		menuY = dd.BoxRect.Y - menuH - 3*scale
 	}
 
-	// Subtle shadow + crisp menu container
 	cv.FillRoundRect(menuX+2*scale, menuY+3*scale, menuW, menuH, 7*scale, NewARGB(70, 0, 0, 0))
 	cv.FillRoundRect(menuX, menuY, menuW, menuH, 7*scale, pal.BgCard)
 	cv.StrokeRoundRect(menuX, menuY, menuW, menuH, 7*scale, 1, pal.Accent)
@@ -614,11 +570,9 @@ func (sw *SettingsWindow) paintDropdownOverlay(cv *Canvas, winH, scale float32, 
 		}
 
 		fg := pal.TextPrimary
-		if isSel {
-			fg = pal.Accent
-		}
 		prefix := "   "
 		if isSel {
+			fg = pal.Accent
 			prefix = "✓ "
 		}
 		cv.DrawText(prefix+opt.Label, RectF{X: ir.X + 6*scale, Y: ir.Y, Width: ir.Width - 12*scale, Height: ir.Height}, 12*scale, isSel, fg, 0, 1, true)
@@ -696,81 +650,23 @@ func (sw *SettingsWindow) drawStepperRow(cv *Canvas, idPrefix, label, valText st
 	return y + rowH + 5*scale
 }
 
-// Tab 1: Models, Order & Custom Display Name
-func (sw *SettingsWindow) paintTabModels(cv *Canvas, cx, cy, cw, botY, scale float32, cfg core.AppConfig, txt core.Texts, pal ThemePalette) bool {
-	cv.DrawText(txt.TabModels, RectF{X: cx, Y: cy, Width: cw, Height: 24 * scale}, 16*scale, true, pal.TextPrimary, 0, 1, true)
-	cy += 26 * scale
-	cv.DrawText(txt.ModelsSectionDesc, RectF{X: cx, Y: cy, Width: cw, Height: 34 * scale}, 11.5*scale, false, pal.TextMuted, 0, 0, false)
-	cy += 36 * scale
+// Tab 1: Simplified Model Selection (No custom model renaming, no ordering controls)
+func (sw *SettingsWindow) paintTabModels(cv *Canvas, cx, cy, cw, scale float32, cfg core.AppConfig, txt core.Texts, t3 core.V3Texts, pal ThemePalette) {
+	cv.DrawText(t3.ModelsTabTitle, RectF{X: cx, Y: cy, Width: cw, Height: 24 * scale}, 16*scale, true, pal.TextPrimary, 0, 1, true)
+	cy += 28 * scale
+	cv.DrawText(t3.ModelsTabDesc, RectF{X: cx, Y: cy, Width: cw, Height: 28 * scale}, 11.5*scale, false, pal.TextMuted, 0, 0, false)
+	cy += 34 * scale
 
-	drawBtn := func(id, label string, bx, by float32, accent bool, onClick func()) float32 {
-		bw := cv.MeasureTextWidth(label, 11.5*scale, accent) + 22*scale
-		r := RectF{X: bx, Y: by, Width: bw, Height: 28 * scale}
-		bg := pal.BgCard
-		fg := pal.TextPrimary
-		if accent {
-			bg = pal.Accent
-			fg = RGB(255, 255, 255)
-			if sw.hoverID == id {
-				bg = pal.AccentHover
-			}
-		} else if sw.hoverID == id {
-			bg = pal.BgCardHover
-		}
-		cv.FillRoundRect(r.X, r.Y, r.Width, r.Height, 6*scale, bg)
-		if !accent {
-			cv.StrokeRoundRect(r.X, r.Y, r.Width, r.Height, 6*scale, 1, pal.Border)
-		}
-		cv.DrawText(label, r, 11.5*scale, accent, fg, 1, 1, true)
-		sw.zones = append(sw.zones, HitZone{ID: id, Bounds: r, OnClick: onClick})
-		return bx + bw + 8*scale
-	}
-
-	nx := drawBtn("btn_up", txt.BtnMoveUp, cx, cy, false, func() {
-		if sw.selectedIdx > 0 && sw.selectedIdx < len(cfg.Models) {
-			sel := sw.selectedIdx
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				c.Models[sel-1], c.Models[sel] = c.Models[sel], c.Models[sel-1]
-				for i := range c.Models {
-					c.Models[i].Order = i
-				}
-			})
-			sw.selectedIdx--
-			sw.loadSelectedModelNameIntoEdit()
-			sw.App.Service.RefreshAll(false)
-			sw.showSavedToast(txt.SavedToast)
-		}
-	})
-	_ = drawBtn("btn_down", txt.BtnMoveDown, nx, cy, false, func() {
-		if sw.selectedIdx >= 0 && sw.selectedIdx < len(cfg.Models)-1 {
-			sel := sw.selectedIdx
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				c.Models[sel+1], c.Models[sel] = c.Models[sel], c.Models[sel+1]
-				for i := range c.Models {
-					c.Models[i].Order = i
-				}
-			})
-			sw.selectedIdx++
-			sw.loadSelectedModelNameIntoEdit()
-			sw.App.Service.RefreshAll(false)
-			sw.showSavedToast(txt.SavedToast)
-		}
-	})
-	cy += 35 * scale
-
-	// Table Header (responsive column widths proportional to cw!)
-	cv.FillRoundRect(cx, cy, cw, 27*scale, 6*scale, pal.BgCard)
-	colOrderX := cx + 48*scale
-	colModelX := cx + 94*scale
-	colNameX := cx + cw*0.48
+	cv.FillRoundRect(cx, cy, cw, 28*scale, 6*scale, pal.BgCard)
+	colModelX := cx + 52*scale
+	colShortX := cx + cw*0.48
 	colStatX := cx + cw*0.74
 
-	cv.DrawText(txt.ColShow, RectF{X: cx + 10*scale, Y: cy, Width: 38 * scale, Height: 27 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
-	cv.DrawText(txt.ColOrder, RectF{X: colOrderX, Y: cy, Width: 44 * scale, Height: 27 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
-	cv.DrawText(txt.ColModelName, RectF{X: colModelX, Y: cy, Width: colNameX - colModelX - 8*scale, Height: 27 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
-	cv.DrawText(txt.ColDisplayName, RectF{X: colNameX, Y: cy, Width: colStatX - colNameX - 8*scale, Height: 27 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
-	cv.DrawText(txt.ColStatus, RectF{X: colStatX, Y: cy, Width: cx + cw - colStatX - 10*scale, Height: 27 * scale}, 11*scale, true, pal.TextMuted, 2, 1, true)
-	cy += 32 * scale
+	cv.DrawText(txt.ColShow, RectF{X: cx + 12*scale, Y: cy, Width: 38 * scale, Height: 28 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
+	cv.DrawText(txt.ColModelName, RectF{X: colModelX, Y: cy, Width: colShortX - colModelX - 8*scale, Height: 28 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
+	cv.DrawText(txt.ColDisplayName, RectF{X: colShortX, Y: cy, Width: colStatX - colShortX - 8*scale, Height: 28 * scale}, 11*scale, true, pal.TextMuted, 0, 1, true)
+	cv.DrawText(txt.ColStatus, RectF{X: colStatX, Y: cy, Width: cx + cw - colStatX - 12*scale, Height: 28 * scale}, 11*scale, true, pal.TextMuted, 2, 1, true)
+	cy += 34 * scale
 
 	snaps := sw.App.Service.AllSnapshots()
 	snapMap := make(map[string]core.QuotaSnapshot)
@@ -781,23 +677,22 @@ func (sw *SettingsWindow) paintTabModels(cv *Canvas, cx, cy, cw, botY, scale flo
 	for i, m := range cfg.Models {
 		idx := i
 		modelID := m.ID
-		rowH := 40 * scale
+		rowH := 44 * scale
 		r := RectF{X: cx, Y: cy, Width: cw, Height: rowH}
+		id := fmt.Sprintf("mrow_%d", idx)
 		bg := pal.BgCard
-		if sw.selectedIdx == idx {
-			bg = NewARGB(32, 22, 185, 121)
-		} else if sw.hoverID == fmt.Sprintf("mrow_%d", idx) {
+		if sw.hoverID == id {
 			bg = pal.BgCardHover
 		}
 		cv.FillRoundRect(r.X, r.Y, r.Width, r.Height, 7*scale, bg)
 		borderCol := pal.Border
-		if sw.selectedIdx == idx {
+		if m.Enabled {
 			borderCol = pal.Accent
 		}
 		cv.StrokeRoundRect(r.X, r.Y, r.Width, r.Height, 7*scale, 1, borderCol)
 
 		boxSz := 18 * scale
-		bx := cx + 13*scale
+		bx := cx + 14*scale
 		by := cy + (rowH-boxSz)/2
 		if m.Enabled {
 			cv.FillRoundRect(bx, by, boxSz, boxSz, 4*scale, pal.Accent)
@@ -807,12 +702,23 @@ func (sw *SettingsWindow) paintTabModels(cv *Canvas, cx, cy, cw, botY, scale flo
 			cv.StrokeRoundRect(bx, by, boxSz, boxSz, 4*scale, 1.2, pal.Border)
 		}
 
+		cv.DrawText(m.DisplayName, RectF{X: colModelX, Y: cy, Width: colShortX - colModelX - 8*scale, Height: rowH}, 12.5*scale, true, pal.TextPrimary, 0, 1, true)
+		cv.DrawText(m.ShortLabel, RectF{X: colShortX, Y: cy, Width: colStatX - colShortX - 8*scale, Height: rowH}, 12*scale, false, pal.Accent, 0, 1, true)
+
+		if s, ok := snapMap[m.ID]; ok {
+			qStr := core.NotConnectedText(cfg.Language)
+			qCol := pal.TextMuted
+			if s.Synced {
+				qStr = fmt.Sprintf("W:%.0f%% · 5H:%.0f%%", s.WeeklyPct, s.FiveHourPct)
+				qCol = pal.TextPrimary
+			}
+			cv.DrawText(qStr, RectF{X: colStatX, Y: cy, Width: cx + cw - colStatX - 12*scale, Height: rowH}, 11.5*scale, false, qCol, 2, 1, true)
+		}
+
 		sw.zones = append(sw.zones, HitZone{
-			ID:     fmt.Sprintf("mchk_%d", idx),
-			Bounds: RectF{X: cx, Y: cy, Width: 46 * scale, Height: rowH},
+			ID:     id,
+			Bounds: r,
 			OnClick: func() {
-				sw.selectedIdx = idx
-				sw.loadSelectedModelNameIntoEdit()
 				_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
 					for j := range c.Models {
 						if c.Models[j].ID == modelID {
@@ -820,88 +726,18 @@ func (sw *SettingsWindow) paintTabModels(cv *Canvas, cx, cy, cw, botY, scale flo
 						}
 					}
 				})
-				sw.App.Service.RefreshAll(false)
+				// Notify instantly without blocking UI, then refresh in background!
+				sw.App.Service.NotifyChanged()
+				sw.App.Service.RefreshAsync(false)
 				sw.showSavedToast(txt.SavedToast)
 			},
 		})
-
-		cv.DrawText(fmt.Sprintf("#%d", idx+1), RectF{X: colOrderX, Y: cy, Width: 42 * scale, Height: rowH}, 11.5*scale, true, pal.TextMuted, 0, 1, true)
-		cv.DrawText(m.DisplayName, RectF{X: colModelX, Y: cy, Width: colNameX - colModelX - 8*scale, Height: rowH}, 12*scale, true, pal.TextPrimary, 0, 1, true)
-		cv.DrawText(m.ShortLabel, RectF{X: colNameX, Y: cy, Width: colStatX - colNameX - 8*scale, Height: rowH}, 12*scale, false, pal.Accent, 0, 1, true)
-
-		if s, ok := snapMap[m.ID]; ok {
-			qStr := fmt.Sprintf("W:%.0f%% · 5H:%.0f%%", s.WeeklyPct, s.FiveHourPct)
-			cv.DrawText(qStr, RectF{X: colStatX, Y: cy, Width: cx + cw - colStatX - 10*scale, Height: rowH}, 11.5*scale, false, pal.TextMuted, 2, 1, true)
-		}
-
-		sw.zones = append(sw.zones, HitZone{
-			ID:     fmt.Sprintf("mrow_%d", idx),
-			Bounds: RectF{X: cx + 46*scale, Y: cy, Width: cw - 46*scale, Height: rowH},
-			OnClick: func() {
-				sw.selectedIdx = idx
-				sw.loadSelectedModelNameIntoEdit()
-				sw.Invalidate()
-			},
-		})
-		cy += rowH + 6*scale
+		cy += rowH + 8*scale
 	}
-
-	// Custom Display Name Editor Bar for Selected Model
-	cy += 6 * scale
-	editCardH := 52 * scale
-	cv.FillRoundRect(cx, cy, cw, editCardH, 8*scale, pal.BgCard)
-	cv.StrokeRoundRect(cx, cy, cw, editCardH, 8*scale, 1, pal.Border)
-
-	lblW := cv.MeasureTextWidth(txt.LblCustomDisplayName, 12*scale, true) + 12*scale
-	cv.DrawText(txt.LblCustomDisplayName, RectF{X: cx + 12*scale, Y: cy, Width: lblW, Height: editCardH}, 12*scale, true, pal.TextPrimary, 0, 1, true)
-
-	editX := int32(cx + 14*scale + lblW)
-	editY := int32(cy + 12*scale)
-	editW := int32(165 * scale)
-	editH := int32(28 * scale)
-	showEdit := float32(editY+editH) < botY-4*scale && editY > 8
-	if sw.EditNameHwnd != 0 && showEdit {
-		procMoveWindow.Call(sw.EditNameHwnd, uintptr(editX), uintptr(editY), uintptr(editW), uintptr(editH), 1)
-	}
-
-	btnStartX := float32(editX+editW) + 10*scale
-	afterApply := drawBtn("btn_apply_name", txt.BtnApplyName, btnStartX, cy+12*scale, true, func() {
-		newName := getEditText(sw.EditNameHwnd)
-		if newName != "" && sw.selectedIdx >= 0 && sw.selectedIdx < len(cfg.Models) {
-			selID := cfg.Models[sw.selectedIdx].ID
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				for j := range c.Models {
-					if c.Models[j].ID == selID {
-						c.Models[j].ShortLabel = newName
-					}
-				}
-			})
-			sw.App.Service.RefreshAll(false)
-			sw.showSavedToast(txt.SavedToast)
-		}
-	})
-	_ = drawBtn("btn_reset_name", txt.BtnResetName, afterApply, cy+12*scale, false, func() {
-		if sw.selectedIdx >= 0 && sw.selectedIdx < len(cfg.Models) {
-			selID := cfg.Models[sw.selectedIdx].ID
-			defName := core.DefaultShortLabel(selID)
-			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
-				for j := range c.Models {
-					if c.Models[j].ID == selID {
-						c.Models[j].ShortLabel = defName
-					}
-				}
-			})
-			procSetWindowTextW.Call(sw.EditNameHwnd, uintptr(unsafe.Pointer(u16(defName))))
-			sw.App.Service.RefreshAll(false)
-			sw.showSavedToast(txt.SavedToast)
-		}
-	})
-
-	return showEdit
 }
 
-// Tab 2: Taskbar Appearance, Font, Presets & Position (No yellow/red thresholds, no TrafficMonitor mentions)
-func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32, cfg core.AppConfig, txt core.Texts, pal ThemePalette) {
+// Tab 2: Taskbar Appearance, Typography Presets, Vertical Line Gap & Position
+func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32, cfg core.AppConfig, txt core.Texts, t3 core.V3Texts, pal ThemePalette) {
 	cv.DrawText(txt.TaskbarMetricsHeader, RectF{X: cx, Y: cy, Width: cw, Height: 24 * scale}, 15*scale, true, pal.TextPrimary, 0, 1, true)
 	cy += 28 * scale
 
@@ -934,7 +770,6 @@ func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32,
 	cv.DrawLine(cx, cy, cx+cw, cy, 1, pal.Border)
 	cy += 12 * scale
 
-	// Typography & Style Presets
 	cv.DrawText(txt.TaskbarFontHeader, RectF{X: cx, Y: cy, Width: cw, Height: 22 * scale}, 14.5*scale, true, pal.TextPrimary, 0, 1, true)
 	cy += 28 * scale
 
@@ -955,6 +790,7 @@ func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32,
 					c.TaskbarPreset = pr.ID
 					c.TaskbarFontFamily = pr.FontFamily
 					c.TaskbarFontSizePt = pr.FontSizePt
+					c.TaskbarLineGapPx = pr.LineGapPx
 					c.ModelColumnGap = pr.ModelGap
 				})
 				sw.App.Service.NotifyChanged()
@@ -1002,9 +838,28 @@ func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32,
 	cv.DrawLine(cx, cy, cx+cw, cy, 1, pal.Border)
 	cy += 12 * scale
 
-	// Taskbar Position Adjustment (Only Horizontal Offset & Model Gap!)
 	cv.DrawText(txt.TaskbarLayoutHeader, RectF{X: cx, Y: cy, Width: cw, Height: 22 * scale}, 14.5*scale, true, pal.TextPrimary, 0, 1, true)
 	cy += 26 * scale
+
+	// Vertical midline line gap px adjustment
+	cy = sw.drawStepperRow(cv, "step_lgap", t3.LblLineGap, fmt.Sprintf("%+d px", cfg.TaskbarLineGapPx), cx, cy, cw, scale, pal,
+		func() {
+			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
+				if c.TaskbarLineGapPx > -6 {
+					c.TaskbarLineGapPx--
+				}
+			})
+			sw.App.Service.NotifyChanged()
+		},
+		func() {
+			_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
+				if c.TaskbarLineGapPx < 12 {
+					c.TaskbarLineGapPx++
+				}
+			})
+			sw.App.Service.NotifyChanged()
+		},
+	)
 
 	cy = sw.drawStepperRow(cv, "step_offx", txt.LblHorizontalOffset, fmt.Sprintf("%+d px", cfg.TaskbarOffsetX), cx, cy, cw, scale, pal,
 		func() {
@@ -1036,14 +891,13 @@ func (sw *SettingsWindow) paintTabTaskbar(cv *Canvas, cx, cy, cw, scale float32,
 	)
 }
 
-// Tab 3: Data Sources, Custom Auto-Fetch Interval & Minute-Accurate Calibration
+// Tab 3: Data Sources, Custom Auto-Fetch Interval & Calibration (All Async!)
 func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scale float32, cfg core.AppConfig, txt core.Texts, pal ThemePalette) bool {
 	cv.DrawText(txt.TabCalibration, RectF{X: cx, Y: cy, Width: cw, Height: 24 * scale}, 16*scale, true, pal.TextPrimary, 0, 1, true)
 	cy += 26 * scale
 	cv.DrawText(txt.CalibSectionDesc, RectF{X: cx, Y: cy, Width: cw, Height: 34 * scale}, 11.5*scale, false, pal.TextMuted, 0, 0, false)
 	cy += 36 * scale
 
-	// 1. Custom Auto-Fetch Interval Card with editable numeric input + quick presets
 	pollCardH := 50 * scale
 	cv.FillRoundRect(cx, cy, cw, pollCardH, 8*scale, pal.BgCard)
 	cv.StrokeRoundRect(cx, cy, cw, pollCardH, 8*scale, 1, pal.Border)
@@ -1116,7 +970,6 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 	}
 	cy += pollCardH + 14*scale
 
-	// 2. Target Model Dropdown
 	if sw.calibModelIdx >= len(cfg.Models) {
 		sw.calibModelIdx = 0
 	}
@@ -1137,7 +990,6 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 	curModel := cfg.Models[sw.calibModelIdx]
 	modelID := curModel.ID
 
-	// Source Mode Dropdown
 	srcOpts := []DropdownOption{
 		{Value: core.SourceModeAuto, Label: txt.SourceAuto},
 		{Value: core.SourceModeManual, Label: txt.SourceManual},
@@ -1151,27 +1003,27 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 			}
 		})
 		core.InvalidateAgyCache()
-		sw.App.Service.RefreshAll(false)
+		sw.App.Service.NotifyChanged()
+		sw.App.Service.RefreshAsync(false)
 	})
 
-	// Show live CLI diagnostic banner for Antigravity models
 	if strings.Contains(strings.ToLower(curModel.Platform), "antigravity") && curModel.SourceMode == core.SourceModeAuto {
 		agyExe := core.FindAgyExecutable()
-		diagR := RectF{X: cx, Y: cy, Width: cw, Height: 32 * scale}
+		diagR := RectF{X: cx, Y: cy, Width: cw, Height: 34 * scale}
 		if agyExe != "" {
 			cv.FillRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, NewARGB(32, 22, 185, 121))
-			cv.DrawText("✓ Antigravity CLI (agy usage --json): "+agyExe, RectF{X: cx + 10*scale, Y: cy, Width: cw - 20*scale, Height: 32 * scale}, 11*scale, false, pal.Accent, 0, 1, true)
+			cv.DrawText("✓ Antigravity CLI (agy usage --json): "+agyExe, RectF{X: cx + 10*scale, Y: cy, Width: cw - 20*scale, Height: 34 * scale}, 11*scale, false, pal.Accent, 0, 1, true)
 		} else {
 			cv.FillRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, pal.BgCard)
 			cv.StrokeRoundRect(diagR.X, diagR.Y, diagR.Width, diagR.Height, 6*scale, 1, pal.WarnAmber)
-			note := "⚠ Official 'agy' CLI not found — taskbar shows '--' until it is installed & signed in (or switch to manual calibration)."
+			note := "⚠ Official 'agy' CLI not found — install & sign in for live sync."
 			if cfg.Language == core.LangZhCN {
-				note = "⚠ 未检测到官方 agy CLI：安装并登录后即可与 Antigravity 软件内的额度和刷新时间完全一致（未连接时任务栏显示 --）。"
+				note = "⚠ 未检测到官方 agy CLI：安装并登录后即可实时同步 Antigravity 额度。"
 			}
 			btnLbl := core.InstallAgyButtonText(cfg.Language)
 			bw := cv.MeasureTextWidth(btnLbl, 11.5*scale, true) + 22*scale
-			cv.DrawText(note, RectF{X: cx + 10*scale, Y: cy, Width: cw - bw - 30*scale, Height: 32 * scale}, 10.8*scale, false, pal.TextMuted, 0, 1, true)
-			br := RectF{X: cx + cw - bw - 6*scale, Y: cy + 3*scale, Width: bw, Height: 26 * scale}
+			cv.DrawText(note, RectF{X: cx + 10*scale, Y: cy, Width: cw - bw - 26*scale, Height: 34 * scale}, 10.8*scale, false, pal.TextMuted, 0, 1, true)
+			br := RectF{X: cx + cw - bw - 6*scale, Y: cy + 4*scale, Width: bw, Height: 26 * scale}
 			bbg := pal.Accent
 			if sw.hoverID == "btn_install_agy" {
 				bbg = pal.AccentHover
@@ -1182,7 +1034,7 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 				LaunchOfficialAgyCLIInstaller()
 			}})
 		}
-		cy += 38 * scale
+		cy += 40 * scale
 	}
 
 	now := time.Now()
@@ -1203,7 +1055,7 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 				}
 			}
 		})
-		sw.App.Service.RefreshAll(true)
+		sw.App.Service.RefreshAsync(true)
 	}
 
 	cy = sw.drawStepperRow(cv, "cal_wpct", txt.LblWeeklyUsedPct, fmt.Sprintf("%.0f%%", curModel.ManualWeeklyPct), cx, cy, cw, scale, pal,
@@ -1265,7 +1117,7 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 		Bounds: scanR,
 		OnClick: func() {
 			core.InvalidateAgyCache()
-			sw.App.Service.RefreshAll(true)
+			sw.App.Service.RefreshAsync(true)
 			sw.showSavedToast(txt.SavedToast)
 		},
 	})
@@ -1273,26 +1125,26 @@ func (sw *SettingsWindow) paintTabCalibration(cv *Canvas, cx, cy, cw, botY, scal
 	return showPollEdit
 }
 
-// Tab 4: General (Language Dropdown, Theme Dropdown, AutoStart) & About (Version, GitHub Link, Check Updates)
-func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32, cfg core.AppConfig, txt core.Texts, pal ThemePalette) {
+// Tab 4: General (Language Dropdown, Theme Dropdown, AutoStart, config.yaml, Wizard) & About/Updates
+func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32, cfg core.AppConfig, txt core.Texts, t3 core.V3Texts, pal ThemePalette) {
 	cv.DrawText(txt.GeneralHeader, RectF{X: cx, Y: cy, Width: cw, Height: 24 * scale}, 16*scale, true, pal.TextPrimary, 0, 1, true)
 	cy += 32 * scale
 
 	ddW := float32(math.Min(float64(250*scale), float64(cw*0.50)))
 
-	// 1. Language Dropdown (Default English, compact single dropdown — never tiled!)
 	var langOpts []DropdownOption
 	for _, opt := range core.SupportedLanguages {
 		langOpts = append(langOpts, DropdownOption{Value: opt.Code, Label: opt.Label})
 	}
 	cy = sw.drawDropdownSelect(cv, "dd_lang", txt.LblLanguage, cfg.Language, langOpts, cx, cy, cw, ddW, scale, pal, func(val string) {
 		_ = sw.App.Service.Config.Update(func(c *core.AppConfig) { c.Language = val })
+		sw.updMu.Lock()
 		sw.updateStatus = ""
+		sw.updMu.Unlock()
 		sw.App.Service.NotifyChanged()
 		sw.showSavedToast(core.T(val).SavedToast)
 	})
 
-	// 2. Theme Mode Dropdown
 	themeOpts := []DropdownOption{
 		{Value: core.ThemeModeSystem, Label: txt.ThemeSystem},
 		{Value: core.ThemeModeLight, Label: txt.ThemeLight},
@@ -1304,7 +1156,7 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 		sw.showSavedToast(txt.SavedToast)
 	})
 
-	cy += 6 * scale
+	cy += 4 * scale
 	cy = sw.drawCheckbox(cv, "chk_autostart", cx, cy, cw, scale, cfg.AutoStart, txt.OptAutoStart, pal, func() {
 		var next bool
 		_ = sw.App.Service.Config.Update(func(c *core.AppConfig) {
@@ -1317,27 +1169,53 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 		sw.showSavedToast(txt.SavedToast)
 	})
 
-	cy += 16 * scale
+	// External config.yaml path & quick actions (Open config.yaml | Run Setup Wizard)
+	cy += 6 * scale
+	cfgPath := sw.App.Service.Config.FilePath()
+	cv.DrawText(t3.LblConfigFile+" "+cfgPath, RectF{X: cx, Y: cy, Width: cw, Height: 20 * scale}, 11*scale, false, pal.TextMuted, 0, 1, true)
+	cy += 24 * scale
+
+	drawToolBtn := func(id, label string, bx float32, fn func()) float32 {
+		bw := cv.MeasureTextWidth(label, 11.5*scale, false) + 22*scale
+		r := RectF{X: bx, Y: cy, Width: bw, Height: 28 * scale}
+		bg := pal.BgCard
+		if sw.hoverID == id {
+			bg = pal.BgCardHover
+		}
+		cv.FillRoundRect(r.X, r.Y, r.Width, r.Height, 6*scale, bg)
+		cv.StrokeRoundRect(r.X, r.Y, r.Width, r.Height, 6*scale, 1, pal.Border)
+		cv.DrawText(label, r, 11.5*scale, false, pal.TextPrimary, 1, 1, true)
+		sw.zones = append(sw.zones, HitZone{ID: id, Bounds: r, OnClick: fn})
+		return bx + bw + 10*scale
+	}
+	nx := drawToolBtn("btn_open_yaml", t3.BtnOpenConfig, cx, func() {
+		OpenBrowserURL(cfgPath)
+	})
+	_ = drawToolBtn("btn_run_wiz", t3.BtnRunWizard, nx, func() {
+		if sw.App.Wizard != nil {
+			sw.App.Wizard.Show()
+		}
+	})
+	cy += 38 * scale
+
 	cv.DrawLine(cx, cy, cx+cw, cy, 1, pal.Border)
-	cy += 16 * scale
+	cy += 14 * scale
 
-	// 3. About, GitHub Repository & Check for Updates Card
+	// Version & Updates Card
 	cv.DrawText(txt.AboutSectionHeader, RectF{X: cx, Y: cy, Width: cw, Height: 22 * scale}, 15*scale, true, pal.TextPrimary, 0, 1, true)
-	cy += 28 * scale
+	cy += 26 * scale
 
-	cardH := 152 * scale
+	cardH := 146 * scale
 	cv.FillRoundRect(cx, cy, cw, cardH, 9*scale, pal.BgCard)
 	cv.StrokeRoundRect(cx, cy, cw, cardH, 9*scale, 1, pal.Border)
 
 	inX := cx + 16*scale
 	inW := cw - 32*scale
-	iy := cy + 14*scale
+	iy := cy + 12*scale
 
-	// Version Row
 	cv.DrawText(txt.LblCurrentVersion+"  AI Models Usage Monitor v"+core.AppVersion, RectF{X: inX, Y: iy, Width: inW, Height: 22 * scale}, 12.5*scale, true, pal.TextPrimary, 0, 1, true)
-	iy += 28 * scale
+	iy += 26 * scale
 
-	// GitHub Link Row (clickable)
 	ghLabel := txt.LblGitHubRepo + "  " + core.GitHubRepoURL
 	ghR := RectF{X: inX, Y: iy, Width: inW, Height: 22 * scale}
 	ghCol := pal.Accent
@@ -1352,11 +1230,10 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 			OpenBrowserURL(core.GitHubRepoURL)
 		},
 	})
-	iy += 32 * scale
+	iy += 30 * scale
 
-	// Action Buttons: [Check for Updates] & [Open GitHub]
 	chkW := cv.MeasureTextWidth(txt.BtnCheckUpdate, 12*scale, true) + 26*scale
-	chkR := RectF{X: inX, Y: iy, Width: chkW, Height: 31 * scale}
+	chkR := RectF{X: inX, Y: iy, Width: chkW, Height: 30 * scale}
 	chkBg := pal.Accent
 	if sw.hoverID == "btn_chk_upd" {
 		chkBg = pal.AccentHover
@@ -1367,17 +1244,21 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 		ID:     "btn_chk_upd",
 		Bounds: chkR,
 		OnClick: func() {
+			sw.updMu.Lock()
 			if sw.checkingUpd {
+				sw.updMu.Unlock()
 				return
 			}
 			sw.checkingUpd = true
 			sw.updateStatus = txt.UpdateChecking
 			sw.updateURL = ""
-			sw.Invalidate()
+			sw.updMu.Unlock()
+			procInvalidateRect.Call(sw.Hwnd, 0, 0)
 
 			go func(lang string, hwnd uintptr) {
 				res := core.CheckGitHubUpdate()
 				t := core.T(lang)
+				sw.updMu.Lock()
 				sw.checkingUpd = false
 				if res.ErrMsg != "" {
 					sw.updateStatus = t.UpdateFailed + res.ErrMsg
@@ -1387,6 +1268,7 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 				} else {
 					sw.updateStatus = "✓ " + t.UpdateLatest
 				}
+				sw.updMu.Unlock()
 				if hwnd != 0 {
 					procPostMessageW.Call(hwnd, WM_UPDATE_DONE, 0, 0)
 				}
@@ -1395,7 +1277,7 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 	})
 
 	openW := cv.MeasureTextWidth(txt.BtnOpenGitHub, 12*scale, false) + 24*scale
-	openR := RectF{X: inX + chkW + 10*scale, Y: iy, Width: openW, Height: 31 * scale}
+	openR := RectF{X: inX + chkW + 10*scale, Y: iy, Width: openW, Height: 30 * scale}
 	openBg := pal.BgInput
 	if sw.hoverID == "btn_open_gh" {
 		openBg = pal.BgCardHover
@@ -1410,23 +1292,29 @@ func (sw *SettingsWindow) paintTabGeneral(cv *Canvas, cx, cy, cw, scale float32,
 			OpenBrowserURL(core.GitHubRepoURL)
 		},
 	})
-	iy += 38 * scale
+	iy += 36 * scale
 
-	if sw.updateStatus != "" {
+	sw.updMu.Lock()
+	curUpdStatus := sw.updateStatus
+	curUpdURL := sw.updateURL
+	sw.updMu.Unlock()
+
+	if curUpdStatus != "" {
 		stR := RectF{X: inX, Y: iy, Width: inW, Height: 22 * scale}
 		stCol := pal.TextMuted
-		if sw.updateURL != "" {
+		if curUpdURL != "" {
 			stCol = pal.Accent
+			dlURL := curUpdURL
 			sw.zones = append(sw.zones, HitZone{
 				ID:     "lnk_upd_dl",
 				Bounds: stR,
 				OnClick: func() {
-					OpenBrowserURL(sw.updateURL)
+					OpenBrowserURL(dlURL)
 				},
 			})
-		} else if strings.HasPrefix(sw.updateStatus, "✓") {
+		} else if strings.HasPrefix(curUpdStatus, "✓") {
 			stCol = pal.Accent
 		}
-		cv.DrawText(sw.updateStatus, stR, 11.5*scale, sw.updateURL != "", stCol, 0, 1, true)
+		cv.DrawText(curUpdStatus, stR, 11.5*scale, curUpdURL != "", stCol, 0, 1, true)
 	}
 }

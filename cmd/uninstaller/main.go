@@ -61,11 +61,14 @@ func main() {
 		_ = os.RemoveAll(core.AppDataDir())
 	}
 
-	// 5. Remove main executable & schedule self-cleanup of unins000.exe + install directory
+	// 5. Remove main executable, optional config.yaml & schedule self-cleanup of unins000.exe + install directory
 	selfExe, err := os.Executable()
 	if err == nil {
 		installDir := filepath.Dir(selfExe)
 		_ = os.Remove(filepath.Join(installDir, "AIModelsUsageMonitor.exe"))
+		if removeUserData {
+			_ = os.Remove(filepath.Join(installDir, "config.yaml"))
+		}
 
 		cmdLine := `ping 127.0.0.1 -n 2 > nul & del /f /q "` + selfExe + `" & rmdir "` + installDir + `"`
 		cmd := exec.Command("cmd.exe", "/C", cmdLine)

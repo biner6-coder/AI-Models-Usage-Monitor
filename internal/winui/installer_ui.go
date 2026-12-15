@@ -46,6 +46,10 @@ type installerWindow struct {
 var globalInstaller *installerWindow
 
 func DefaultInstallDir() string {
+	// Detect previous installation location from Windows Uninstall registry first!
+	if prev := ReadPreviousInstallDir(); prev != "" {
+		return prev
+	}
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {
 		return filepath.Join(local, "Programs", "AI Models Usage Monitor")
 	}
@@ -87,8 +91,12 @@ func PerformInstallation(opts InstallerOptions, installDir, lang string, createD
 		return err
 	}
 
-	// Write selected language & autostart preference into %LOCALAPPDATA%\AIModelsUsageMonitor\config.json
-	cfgStore := core.NewConfigStore(lang)
+	// Generate external config.yaml inside installDir (when writable & not Program Files) or AppData
+	cfgPath := filepath.Join(installDir, "config.yaml")
+	if strings.Contains(strings.ToLower(installDir), `\program files`) {
+		cfgPath = filepath.Join(core.AppDataDir(), "config.yaml")
+	}
+	cfgStore := core.NewConfigStoreAt(cfgPath, lang)
 	_ = cfgStore.Update(func(c *core.AppConfig) {
 		c.Language = core.NormalizeLang(lang)
 		c.AutoStart = autoStart
@@ -176,10 +184,14 @@ func RunInstaller(opts InstallerOptions) int {
 	defer ShutdownGDIPlus()
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
+	iconBytes := assets.AppDarkICO
+	if IsSystemTaskbarLight() {
+		iconBytes = assets.AppLightICO
+	}
 	iw := &installerWindow{
 		opts:         opts,
 		hInst:        hInst,
-		iconApp:      CreateHIconFromICO(assets.AppICO, 32),
+		iconApp:      CreateHIconFromICO(iconBytes, 32),
 		logoLight:    LoadPNGToGdipBitmap(assets.Logo128PNG),
 		logoDark:     LoadPNGToGdipBitmap(assets.LogoDark128PNG),
 		lang:         lang,

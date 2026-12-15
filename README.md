@@ -15,7 +15,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Product Requirements (PRD)](PRD.md)
 
-[![Version](https://img.shields.io/badge/version-v0.2-16b979.svg)](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases)
+[![Version](https://img.shields.io/badge/version-v0.3-16b979.svg)](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D4.svg)](#)
 [![Roadmap](https://img.shields.io/badge/roadmap-macOS%20arm64%20%7C%20MS%20Store-64748b.svg)](#roadmap)
 [![Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#architecture--zero-dependency-design)
@@ -32,46 +32,41 @@ Developers working with AI coding assistants frequently manage **rolling 5-hour 
 **AI Models Usage Monitor** embeds a clean, ultra-lightweight usage monitor directly into your **Windows 10 / Windows 11 taskbar**, displaying your live **Weekly** quota, **5 Hours** rolling limit, and exact **refresh countdown** at a glance.
 
 ```text
-Weekly    68%
-5 Hours   82%
+  Weekly   41% (5d 23h)
+ 5 Hours    6% (2h 50m)
 ```
-> Hover or enable countdown display: `it will fully refresh in 6 days, 2 hours.`
+> Hover or enable countdown display: `it will fully refresh in 5 days, 23 hours.`
 
 ---
 
 ## Key Features
 
 - **ChatGPT Codex & Gemini Antigravity Monitoring**
-  - First-class monitoring for **ChatGPT Codex** and **Gemini Antigravity** (`Antigravity`, `Antigravity-Pro`, `Antigravity-Flash`, `Codex`, `Codex-o4`).
+  - First-class monitoring for **ChatGPT Codex** and **Gemini Antigravity** (`Codex`, `Antigravity`, `Codex-o4`, `Antigravity-Pro`, `Antigravity-Flash`).
   - Automatically syncs live model-group quotas and exact reset timestamps via the official Google Antigravity CLI (`agy usage --json`) and local OpenAI Codex session logs (`~/.codex/sessions`), or tracks minute-accurate calibrated timers with a customizable **auto-fetch interval**.
-- **Flexible Model Selection, Ordering & Custom Naming (No Carousel)**
-  - Choose any single model or multiple models and reorder them freely (`↑ Move Up` / `↓ Move Down`).
-  - Multiple models render **fixed side-by-side from left to right** (no rotating carousel).
-  - Customize the taskbar display name of **every model** directly in Settings; single or multi-model names render cleanly **merged and vertically centered** beside the metrics.
-- **Crisp Typography & Built-in Taskbar Style Presets**
-  - Clean, non-bold high-contrast taskbar rendering with customizable **Font Family**, **Font Size**, and **5 built-in style presets** (*Classic Clean*, *Modern Large HD*, *Crisp Monospace*, *Developer Code*, *Compact Minimal*).
-  - Independently toggle **`Weekly`**, **`5 Hours`**, and **`Refresh Remaining Time`**, and fine-tune horizontal offset and model spacing.
+- **Precision Taskbar Typography, Alignment & Style Presets**
+  - Right-aligned `Weekly` / `5 Hours` labels (`y` and `s` flush right), vertically-aligned `%` signs, and symmetric vertical midline centering with adjustable **line spacing gap (`px`)**.
+  - Clean, non-bold high-contrast taskbar rendering with customizable **Font Family**, **Font Size**, **5 built-in style presets**, horizontal offset, and multi-model side-by-side spacing (no rotating carousel).
+  - Adaptive dark/light high-contrast transparent `AI` ring icon across both the system tray and taskbar windows.
+- **First-Launch Quick Setup Wizard & External `config.yaml`**
+  - Friendly 3-step onboarding wizard on first launch guiding model selection, data source / calibration, and refresh interval.
+  - All preferences are persisted cleanly in an external human-readable **`config.yaml`** file (right alongside the app or in `%LOCALAPPDATA%\AIModelsUsageMonitor`), never locked inside the executable.
 - **Historical Usage Statistics**
-  - Persists local quota deltas and usage snapshots in `%LOCALAPPDATA%\AIModelsUsageMonitor`.
-  - Inspect usage by **specific date (24-hour hourly breakdown)**, **Last 24 Hours**, **Last 7 Days**, or **Last 30 Days**, filter by AI model, and export reports to **CSV**.
+  - Persists local quota deltas and usage snapshots; query by **specific date (24-hour hourly breakdown)**, **Last 24 Hours**, **Last 7 Days**, or **Last 30 Days**, filter by AI model, and export to **CSV**.
 - **Resizable Fluent Settings, Dark/Light Themes & Online Update Check**
-  - Freely resizable Settings window adapting automatically to **Windows 11 Dark & Light Themes**.
-  - Built-in version details, GitHub project shortcut, and one-click **Check for Updates**.
-- **5-Language Dropdown Support (Default: English)**
-  - Compact dropdown language selector in both the Setup Installer and Settings (**English**, **简体中文**, **繁體中文**, **日本語**, **한국어**), with **English** set as the default language.
+  - Smooth, zero-lag asynchronous Settings & History windows that resize freely by dragging edges/corners and adapt automatically to **Windows 11 Dark & Light Themes**.
+  - Compact **dropdown language selector** (5 languages: **English** default, **简体中文**, **繁體中文**, **日本語**, **한국어**), GitHub link, and one-click **Check for Updates**.
 - **Ultra-Lightweight & Zero Extra Dependencies**
-  - Written in pure Go + native Win32 / GDI+ / DWM APIs (`0` third-party packages in `go.mod`).
-  - Standalone `~3.6 MB` native executable requiring **zero external runtimes**.
+  - Written in pure Go + native Win32 / GDI+ / DWM APIs (`0` third-party packages in `go.mod`), requiring **zero external runtimes**.
 
 ---
 
 ## Installation
 
-### Option 1: Windows Setup Installer (`AI Models Usage Monitor_v0.2-windows-x64.exe`)
-1. Download and run **`AI Models Usage Monitor_v0.2-windows-x64.exe`** from [GitHub Releases](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases).
-2. Select your preferred language from the dropdown (**English** by default).
-3. Choose your installation folder and toggle **Desktop shortcut**, **Start Menu shortcut**, and **Launch automatically at Windows startup**.
-4. Uninstall anytime via **Windows Control Panel → Programs and Features** (or **Windows 11 Settings → Installed Apps**).
+### Option 1: Windows Setup Installer (`AI Models Usage Monitor_v0.3-windows-x64.exe`)
+1. Download and run **`AI Models Usage Monitor_v0.3-windows-x64.exe`** from [GitHub Releases](https://github.com/biner6-coder/AI-Models-Usage-Monitor/releases).
+2. The installer automatically detects your **previous installation folder** on upgrades, lets you pick a language from the dropdown (**English** by default), and offers **Desktop shortcut**, **Start Menu shortcut**, and **Launch at Windows startup**.
+3. Uninstall anytime via **Windows Control Panel → Programs and Features** (or **Windows 11 Settings → Installed Apps**).
 
 ### Option 2: Build from Source
 
@@ -87,7 +82,7 @@ go run ./tools/build
 Build outputs:
 - `build/AIModelsUsageMonitor.exe` — Main lightweight taskbar application
 - `build/unins000.exe` — Standard Windows uninstaller
-- `AI Models Usage Monitor_v0.2-windows-x64.exe` — Multi-language Windows x64 Setup Installer
+- `AI Models Usage Monitor_v0.3-windows-x64.exe` — Multi-language Windows x64 Setup Installer
 
 ---
 
@@ -95,14 +90,14 @@ Build outputs:
 
 ```text
 AI-Models-Usage-Monitor/
-├── assets/               # Transparent ring-AI PNGs & multi-size dark/light ICOs
+├── assets/               # Transparent ring-AI PNGs & dark/light/universal ICOs
 ├── cmd/
 │   ├── app/              # Main app entrypoints (Windows Win32 & darwin/arm64 foundation)
-│   ├── installer/        # Windows x64 GUI Setup Wizard (v0.2)
+│   ├── installer/        # Windows x64 GUI Setup Wizard (v0.3, detects previous install dir)
 │   └── uninstaller/      # Control Panel compliant uninstaller
 ├── internal/
-│   ├── core/             # OS-agnostic engine: agy/codex providers, updater, history, config, i18n
-│   └── winui/            # Zero-dependency Win32 + GDI+ + DWM layered taskbar & resizable UI
+│   ├── core/             # OS-agnostic engine: config.yaml codec, agy/codex providers, async monitor, updater, history, i18n
+│   └── winui/            # Zero-dependency Win32 + GDI+ + DWM layered taskbar, resizable UI & onboarding wizard
 └── tools/
     ├── genassets/        # Pure-Go alpha cutout, ICO encoder & AMD64 COFF .syso builder
     └── build/            # One-command release packaging pipeline
@@ -113,9 +108,10 @@ AI-Models-Usage-Monitor/
 ## Roadmap
 
 - [x] **`v0.1` — Initial Windows 10 / 11 Release**
-- [x] **`v0.2` — Typography Presets, Custom Model Naming, Live `agy` Sync & UX Overhaul (Windows x64)**
-- [ ] **`v0.3` — macOS arm64 (Apple Silicon) Menu Bar Release**
-- [ ] **`v0.4` — Microsoft Store Official Listing**
+- [x] **`v0.2` — Typography Presets, Live `agy` Sync & Resizable Settings**
+- [x] **`v0.3` — External `config.yaml`, Onboarding Wizard, Right-Aligned Midline Typography & Stability Overhaul**
+- [ ] **`v0.4` — macOS arm64 (Apple Silicon) Menu Bar Release**
+- [ ] **`v0.5` — Microsoft Store Official Listing**
 
 ---
 

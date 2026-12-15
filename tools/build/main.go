@@ -31,8 +31,8 @@ func main() {
 	gzipFile(appExe, filepath.Join("cmd", "installer", "payload", "AIModelsUsageMonitor.exe.gz"))
 	gzipFile(uninsExe, filepath.Join("cmd", "installer", "payload", "unins000.exe.gz"))
 
-	fmt.Println("[5/5] Building multi-language GUI setup installer (AI Models Usage Monitor_v0.2-windows-x64.exe)...")
-	installerOut := "AI Models Usage Monitor_v0.2-windows-x64.exe"
+	fmt.Println("[5/5] Building multi-language GUI setup installer (AI Models Usage Monitor_v0.3-windows-x64.exe)...")
+	installerOut := "AI Models Usage Monitor_v0.3-windows-x64.exe"
 	run("go", "build", "-trimpath", "-ldflags=-H=windowsgui -s -w", "-o", installerOut, "./cmd/installer")
 
 	fi, err := os.Stat(installerOut)

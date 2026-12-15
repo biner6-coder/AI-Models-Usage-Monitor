@@ -5,6 +5,12 @@ import _ "embed"
 //go:embed app.ico
 var AppICO []byte
 
+//go:embed app-dark.ico
+var AppDarkICO []byte
+
+//go:embed app-light.ico
+var AppLightICO []byte
+
 //go:embed tray-light.ico
 var TrayLightICO []byte
 
